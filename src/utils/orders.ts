@@ -1,5 +1,5 @@
 import type { CatalogGame, OrderRecord, OrderStatus, PaymentMethodCode } from '../types/store';
-import { validateGameAccountId } from './gameAccounts';
+import { validateGameAccountId } from './gameAccounts.ts';
 
 export function generateInvoiceCode(date: Date = new Date()): string {
   const year = date.getFullYear();

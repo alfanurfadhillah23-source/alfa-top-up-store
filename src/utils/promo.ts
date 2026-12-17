@@ -1,4 +1,4 @@
-import { calculateOrderTotals } from './pricing';
+import { calculateOrderTotals } from './pricing.ts';
 import type { PaymentMethodCode } from '../types/store';
 
 // Public non-secret tag stored on Firestore order documents for verified free promo orders.

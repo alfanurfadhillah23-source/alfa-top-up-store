@@ -14,7 +14,7 @@ import {
 } from './src/utils/promo.ts';
 
 const ADMIN_EMAIL = 'alfanurfadhillah23@gmail.com';
-const PORT = 3000;
+const PORT = Number(process.env.PORT) || 3000;
 const DEFAULT_PROMO_SHA256_HEX =
   '9edb9a48ac5b933785e436c7d0d8752fdaf6819c643c9a851e85bf3a62844d43';
 
