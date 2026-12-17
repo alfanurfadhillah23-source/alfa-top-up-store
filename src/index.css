@@ -1,0 +1,167 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --font-display: 'Outfit', system-ui, sans-serif;
+    --font-sans: 'Plus Jakarta Sans', system-ui, sans-serif;
+    --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+  }
+
+  body {
+    font-family: var(--font-sans);
+    background-color: #f8fafc;
+    color: #0f172a;
+  }
+
+  h1, h2, h3, .font-display {
+    font-family: var(--font-display);
+  }
+
+  .font-mono-tabular {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.text-balance {
+  text-wrap: balance;
+}
+
+@keyframes alfaLogoFloat {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(0, -8px, 0) scale(1.018);
+  }
+}
+
+@keyframes alfaAuraDrift {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+    opacity: 0.78;
+  }
+  50% {
+    transform: translate3d(14px, -10px, 0) scale(1.06);
+    opacity: 1;
+  }
+}
+
+@keyframes alfaAuraDriftReverse {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+    opacity: 0.72;
+  }
+  50% {
+    transform: translate3d(-14px, 10px, 0) scale(1.07);
+    opacity: 0.98;
+  }
+}
+
+@keyframes alfaBoltPulse {
+  0%, 100% {
+    opacity: 0.45;
+  }
+  50% {
+    opacity: 0.95;
+  }
+}
+
+@keyframes alfaBrandFlow {
+  0% {
+    background-position: 0% 50%;
+  }
+  50% {
+    background-position: 100% 50%;
+  }
+  100% {
+    background-position: 0% 50%;
+  }
+}
+
+@keyframes alfaSheenSweep {
+  0% {
+    transform: translate3d(-135%, 0, 0) skewX(-18deg);
+  }
+  55%, 100% {
+    transform: translate3d(240%, 0, 0) skewX(-18deg);
+  }
+}
+
+@keyframes alfaMarqueeScroll {
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+  100% {
+    transform: translate3d(-50%, 0, 0);
+  }
+}
+
+@keyframes alfaFadeSlideUp {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 12px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.alfa-logo-float {
+  animation: alfaLogoFloat 4.8s ease-in-out infinite;
+  will-change: transform;
+}
+
+.alfa-aura-sky {
+  animation: alfaAuraDrift 7.5s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.alfa-aura-amber {
+  animation: alfaAuraDriftReverse 8.5s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.alfa-bolt-pulse {
+  animation: alfaBoltPulse 3.4s ease-in-out infinite;
+}
+
+.alfa-brand-rail {
+  background: linear-gradient(90deg, #00b4ff, #38bdf8, #ffffff, #fbbf24, #ff8c00, #00b4ff);
+  background-size: 220% 100%;
+  animation: alfaBrandFlow 6s ease infinite;
+}
+
+.alfa-sheen {
+  animation: alfaSheenSweep 5.5s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+  will-change: transform;
+}
+
+.alfa-marquee-track {
+  display: flex;
+  width: max-content;
+  animation: alfaMarqueeScroll 32s linear infinite;
+  will-change: transform;
+}
+
+.alfa-marquee-wrap:hover .alfa-marquee-track {
+  animation-play-state: paused;
+}
+
+.alfa-fade-up {
+  animation: alfaFadeSlideUp 420ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

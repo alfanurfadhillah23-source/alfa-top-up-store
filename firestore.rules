@@ -1,0 +1,288 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Global Hardened Helpers
+    // -------------------------------------------------------------------------
+    function isValidId(id) {
+      return id is string && id.size() >= 2 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isAdmin() {
+      return isSignedIn()
+        && request.auth.token.email_verified == true
+        && request.auth.token.email == 'alfanurfadhillah23@gmail.com';
+    }
+
+    function isValidOrderStatus(status) {
+      return status in ['pending', 'paid', 'processing', 'success', 'failed'];
+    }
+
+    function isValidPaymentMethod(method) {
+      return method in ['QRIS', 'DANA', 'GOPAY', 'OVO', 'SHOPEEPAY', 'VA_BCA', 'VA_BRI', 'VA_MANDIRI', 'VA_BNI'];
+    }
+
+    // -------------------------------------------------------------------------
+    // Entity Validation Blueprints
+    // -------------------------------------------------------------------------
+    function isValidCatalogGame(data) {
+      return data.keys().hasAll([
+          'id', 'name', 'publisher', 'category', 'zoneRequired',
+          'isPopular', 'isActive', 'sortOrder', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'name', 'publisher', 'category', 'zoneRequired',
+          'zoneLabel', 'idPlaceholder', 'isPopular', 'isActive',
+          'sortOrder', 'customEnabled', 'customUnitName',
+          'customUnitSellingPrice', 'customUnitCostPrice',
+          'customMinQty', 'customMaxQty', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 80
+        && data.publisher is string && data.publisher.size() >= 2 && data.publisher.size() <= 80
+        && data.category in ['MOBA', 'Battle Royale', 'FPS', 'RPG', 'Sports', 'Voucher']
+        && data.zoneRequired is bool
+        && (!('zoneLabel' in data) || (data.zoneLabel is string && data.zoneLabel.size() <= 40))
+        && (!('idPlaceholder' in data) || (data.idPlaceholder is string && data.idPlaceholder.size() <= 60))
+        && data.isPopular is bool
+        && data.isActive is bool
+        && data.sortOrder is number && data.sortOrder >= 0 && data.sortOrder <= 10000
+        && (!('customEnabled' in data) || data.customEnabled is bool)
+        && (!('customUnitName' in data) || (data.customUnitName is string && data.customUnitName.size() >= 1 && data.customUnitName.size() <= 40))
+        && (!('customUnitSellingPrice' in data) || (data.customUnitSellingPrice is number && data.customUnitSellingPrice >= 1 && data.customUnitSellingPrice <= 1000000))
+        && (!('customUnitCostPrice' in data) || (data.customUnitCostPrice is number && data.customUnitCostPrice >= 0 && data.customUnitCostPrice <= 1000000))
+        && (!('customMinQty' in data) || (data.customMinQty is number && data.customMinQty >= 1 && data.customMinQty <= 1000000))
+        && (!('customMaxQty' in data) || (data.customMaxQty is number && data.customMaxQty >= 1 && data.customMaxQty <= 1000000))
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCatalogItem(data) {
+      return data.keys().hasAll([
+          'id', 'gameId', 'name', 'category', 'costPrice',
+          'sellingPrice', 'originalPrice', 'isActive', 'sortOrder', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'gameId', 'name', 'category', 'costPrice',
+          'sellingPrice', 'originalPrice', 'isActive', 'sortOrder', 'providerSku', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.gameId)
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 80
+        && data.category in ['Diamonds', 'Membership', 'Voucher', 'Battle Pass', 'Top Up']
+        && data.costPrice is number && data.costPrice >= 0 && data.costPrice <= 100000000
+        && data.sellingPrice is number && data.sellingPrice >= 100 && data.sellingPrice <= 100000000
+        && data.originalPrice is number && data.originalPrice >= 0 && data.originalPrice <= 100000000
+        && data.isActive is bool
+        && data.sortOrder is number && data.sortOrder >= 0 && data.sortOrder <= 10000
+        && (!('providerSku' in data) || (data.providerSku is string && data.providerSku.size() <= 40))
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidStoreSettings(data) {
+      return data.keys().hasAll([
+          'storeName', 'danaNumber', 'danaAccountName', 'gopayNumber',
+          'gopayAccountName', 'qrisMerchantName', 'qrisMerchantCity',
+          'qrisNmid', 'whatsappSupport', 'autoProcessEnabled',
+          'enabledMethods', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'storeName', 'danaNumber', 'danaAccountName', 'gopayNumber',
+          'gopayAccountName', 'qrisMerchantName', 'qrisMerchantCity',
+          'qrisNmid', 'qrisStaticPayload', 'whatsappSupport', 'autoProcessEnabled',
+          'enabledMethods', 'updatedAt'
+        ])
+        && data.storeName is string && data.storeName.size() >= 2 && data.storeName.size() <= 60
+        && data.danaNumber is string && data.danaNumber.size() >= 8 && data.danaNumber.size() <= 20 && data.danaNumber.matches('^[0-9+]+$')
+        && data.danaAccountName is string && data.danaAccountName.size() >= 2 && data.danaAccountName.size() <= 60
+        && data.gopayNumber is string && data.gopayNumber.size() >= 8 && data.gopayNumber.size() <= 20 && data.gopayNumber.matches('^[0-9+]+$')
+        && data.gopayAccountName is string && data.gopayAccountName.size() >= 2 && data.gopayAccountName.size() <= 60
+        && data.qrisMerchantName is string && data.qrisMerchantName.size() >= 2 && data.qrisMerchantName.size() <= 40
+        && data.qrisMerchantCity is string && data.qrisMerchantCity.size() >= 2 && data.qrisMerchantCity.size() <= 30
+        && data.qrisNmid is string && data.qrisNmid.size() >= 6 && data.qrisNmid.size() <= 32
+        && (!('qrisStaticPayload' in data) || (data.qrisStaticPayload is string && data.qrisStaticPayload.size() <= 512))
+        && data.whatsappSupport is string && data.whatsappSupport.size() >= 8 && data.whatsappSupport.size() <= 20 && data.whatsappSupport.matches('^[0-9+]+$')
+        && data.autoProcessEnabled is bool
+        && data.enabledMethods is list && data.enabledMethods.size() >= 1 && data.enabledMethods.size() <= 10 && data.enabledMethods[0] is string
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidOrder(data) {
+      return data.keys().hasAll([
+          'invoiceCode', 'gameId', 'gameName', 'itemId', 'itemName',
+          'playerId', 'serverZone', 'playerNickname', 'paymentMethod',
+          'itemPrice', 'costPrice', 'adminFee', 'totalAmount', 'status',
+          'contactMasked', 'paymentReference', 'qrisPayload', 'deliveryLog',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'invoiceCode', 'gameId', 'gameName', 'itemId', 'itemName',
+          'playerId', 'serverZone', 'playerNickname',
+          'targetAccountKey', 'idVerificationSource', 'deliveryProofSn', 'fulfillmentProvider',
+          'paymentMethod', 'itemPrice', 'costPrice', 'adminFee', 'discountAmount', 'promoCode', 'totalAmount', 'status',
+          'contactMasked', 'paymentReference', 'qrisPayload', 'deliveryLog',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.invoiceCode) && data.invoiceCode.size() >= 6 && data.invoiceCode.size() <= 40
+        && isValidId(data.gameId)
+        && data.gameName is string && data.gameName.size() >= 2 && data.gameName.size() <= 80
+        && isValidId(data.itemId)
+        && data.itemName is string && data.itemName.size() >= 2 && data.itemName.size() <= 80
+        && data.playerId is string && data.playerId.size() >= 2 && data.playerId.size() <= 50
+        && data.serverZone is string && data.serverZone.size() <= 30
+        && data.playerNickname is string && data.playerNickname.size() <= 60
+        && (!('targetAccountKey' in data) || (data.targetAccountKey is string && data.targetAccountKey.size() <= 80))
+        && (!('idVerificationSource' in data) || (data.idVerificationSource is string && data.idVerificationSource.size() <= 40))
+        && (!('deliveryProofSn' in data) || (data.deliveryProofSn is string && data.deliveryProofSn.size() <= 120))
+        && (!('fulfillmentProvider' in data) || (data.fulfillmentProvider is string && data.fulfillmentProvider.size() <= 40))
+        && (!('promoCode' in data) || (data.promoCode is string && data.promoCode.size() <= 40))
+        && (!('discountAmount' in data) || (data.discountAmount is number && data.discountAmount >= 0 && data.discountAmount <= data.itemPrice + data.adminFee))
+        && isValidPaymentMethod(data.paymentMethod)
+        && data.itemPrice is number && data.itemPrice >= 100
+        && data.costPrice is number && data.costPrice >= 0
+        && data.adminFee is number && data.adminFee >= 0 && data.adminFee <= 500000
+        && (
+          ((!('discountAmount' in data) || data.discountAmount == 0) && data.totalAmount is number && data.totalAmount == data.itemPrice + data.adminFee)
+          || (
+            'discountAmount' in data
+            && 'promoCode' in data
+            && data.promoCode == 'PROMO-GRATIS-100'
+            && data.discountAmount == data.itemPrice + data.adminFee
+            && data.totalAmount is number
+            && data.totalAmount == 0
+          )
+        )
+        && isValidOrderStatus(data.status)
+        && data.contactMasked is string && data.contactMasked.size() <= 30
+        && data.paymentReference is string && data.paymentReference.size() <= 80
+        && data.qrisPayload is string && data.qrisPayload.size() <= 512
+        && data.deliveryLog is list && data.deliveryLog.size() <= 10 && (data.deliveryLog.size() == 0 || data.deliveryLog[0] is string)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidOrderPrivate(data) {
+      return data.keys().hasAll(['orderId', 'whatsapp', 'createdAt'])
+        && data.keys().hasOnly(['orderId', 'whatsapp', 'createdAt'])
+        && isValidId(data.orderId) && data.orderId.size() >= 6 && data.orderId.size() <= 40
+        && data.whatsapp is string && data.whatsapp.size() >= 6 && data.whatsapp.size() <= 25
+        && data.createdAt is timestamp;
+    }
+
+    // Buyer may only submit payment confirmation (pending -> paid); only Admin can mark processing/success
+    function isValidBuyerAdvanceTransition() {
+      return existing().status == 'pending' && incoming().status == 'paid';
+    }
+
+    function matchesSavedCatalogPrice(data) {
+      return !exists(/databases/$(database)/documents/catalog_items/$(data.itemId))
+        || get(/databases/$(database)/documents/catalog_items/$(data.itemId)).data.sellingPrice == data.itemPrice;
+    }
+
+    // -------------------------------------------------------------------------
+    // Collection Rules
+    // -------------------------------------------------------------------------
+    match /test/{docId} {
+      allow get: if docId == 'connection';
+      allow list, write: if false;
+    }
+
+    match /catalog_games/{gameId} {
+      allow get: if isValidId(gameId);
+      allow list: if true;
+      allow create: if isAdmin() && isValidId(gameId) && isValidCatalogGame(incoming())
+        && incoming().id == gameId
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin() && isValidId(gameId) && isValidCatalogGame(incoming())
+        && incoming().id == existing().id
+        && incoming().updatedAt == request.time;
+      allow delete: if isAdmin() && isValidId(gameId);
+    }
+
+    match /catalog_items/{itemId} {
+      allow get: if isValidId(itemId);
+      allow list: if true;
+      allow create: if isAdmin() && isValidId(itemId) && isValidCatalogItem(incoming())
+        && incoming().id == itemId
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin() && isValidId(itemId) && isValidCatalogItem(incoming())
+        && incoming().id == existing().id
+        && incoming().gameId == existing().gameId
+        && incoming().updatedAt == request.time;
+      allow delete: if isAdmin() && isValidId(itemId);
+    }
+
+    match /store_settings/{settingId} {
+      allow get: if isValidId(settingId) && (settingId == 'payment' || isAdmin());
+      allow list: if isAdmin();
+      allow create, update: if isAdmin() && isValidId(settingId) && isValidStoreSettings(incoming())
+        && incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    match /orders/{orderId} {
+      allow get: if isValidId(orderId);
+      allow list: if isAdmin();
+      allow create: if isValidId(orderId)
+        && isValidOrder(incoming())
+        && incoming().invoiceCode == orderId
+        && (
+          incoming().status == 'pending'
+          || (
+            'promoCode' in incoming()
+            && incoming().promoCode == 'PROMO-GRATIS-100'
+            && incoming().totalAmount == 0
+            && incoming().status in ['paid', 'processing', 'success']
+          )
+        )
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && matchesSavedCatalogPrice(incoming());
+      allow update: if isValidId(orderId)
+        && isValidOrder(incoming())
+        && incoming().invoiceCode == existing().invoiceCode
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'status', 'paymentReference', 'deliveryProofSn', 'fulfillmentProvider', 'deliveryLog', 'updatedAt'
+          ]))
+          || (
+            existing().status == 'pending'
+            && isValidBuyerAdvanceTransition()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'paymentReference', 'deliveryLog', 'updatedAt'])
+          )
+        );
+      allow delete: if isAdmin() && isValidId(orderId);
+
+      match /private/{docId} {
+        allow read: if isAdmin() && isValidId(orderId) && isValidId(docId);
+        allow create: if isValidId(orderId)
+          && docId == 'contact'
+          && isValidOrderPrivate(incoming())
+          && incoming().orderId == orderId
+          && incoming().createdAt == request.time
+          && existsAfter(/databases/$(database)/documents/orders/$(orderId));
+        allow update, delete: if isAdmin() && isValidId(orderId) && isValidId(docId);
+      }
+    }
+  }
+}

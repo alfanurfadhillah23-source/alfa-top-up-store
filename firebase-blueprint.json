@@ -1,0 +1,412 @@
+{
+  "entities": {
+    "CatalogGame": {
+      "title": "CatalogGame",
+      "description": "Game title configuration and custom display metadata editable by the store admin.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "publisher": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "category": {
+          "type": "string",
+          "enum": ["MOBA", "Battle Royale", "FPS", "RPG", "Sports", "Voucher"]
+        },
+        "zoneRequired": {
+          "type": "boolean"
+        },
+        "zoneLabel": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "idPlaceholder": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "isPopular": {
+          "type": "boolean"
+        },
+        "isActive": {
+          "type": "boolean"
+        },
+        "sortOrder": {
+          "type": "number"
+        },
+        "customEnabled": {
+          "type": "boolean"
+        },
+        "customUnitName": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "customUnitSellingPrice": {
+          "type": "number"
+        },
+        "customUnitCostPrice": {
+          "type": "number"
+        },
+        "customMinQty": {
+          "type": "number"
+        },
+        "customMaxQty": {
+          "type": "number"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "publisher",
+        "category",
+        "zoneRequired",
+        "isPopular",
+        "isActive",
+        "sortOrder",
+        "updatedAt"
+      ]
+    },
+    "CatalogItem": {
+      "title": "CatalogItem",
+      "description": "Top-up denomination with admin-editable selling price and profit cost basis.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "gameId": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "category": {
+          "type": "string",
+          "enum": ["Diamonds", "Membership", "Voucher", "Battle Pass", "Top Up"]
+        },
+        "costPrice": {
+          "type": "number"
+        },
+        "sellingPrice": {
+          "type": "number"
+        },
+        "originalPrice": {
+          "type": "number"
+        },
+        "isActive": {
+          "type": "boolean"
+        },
+        "sortOrder": {
+          "type": "number"
+        },
+        "providerSku": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "gameId",
+        "name",
+        "category",
+        "costPrice",
+        "sellingPrice",
+        "originalPrice",
+        "isActive",
+        "sortOrder",
+        "updatedAt"
+      ]
+    },
+    "StoreSettings": {
+      "title": "StoreSettings",
+      "description": "Storefront payment configuration including DANA, GoPay, QRIS merchant profile, and automation settings.",
+      "type": "object",
+      "properties": {
+        "storeName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 60
+        },
+        "danaNumber": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 20,
+          "pattern": "^[0-9+]+$"
+        },
+        "danaAccountName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 60
+        },
+        "gopayNumber": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 20,
+          "pattern": "^[0-9+]+$"
+        },
+        "gopayAccountName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 60
+        },
+        "qrisMerchantName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 40
+        },
+        "qrisMerchantCity": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 30
+        },
+        "qrisNmid": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 32
+        },
+        "qrisStaticPayload": {
+          "type": "string",
+          "maxLength": 512
+        },
+        "whatsappSupport": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 20,
+          "pattern": "^[0-9+]+$"
+        },
+        "autoProcessEnabled": {
+          "type": "boolean"
+        },
+        "enabledMethods": {
+          "type": "array"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "storeName",
+        "danaNumber",
+        "danaAccountName",
+        "gopayNumber",
+        "gopayAccountName",
+        "qrisMerchantName",
+        "qrisMerchantCity",
+        "qrisNmid",
+        "whatsappSupport",
+        "autoProcessEnabled",
+        "enabledMethods",
+        "updatedAt"
+      ]
+    },
+    "Order": {
+      "title": "Order",
+      "description": "Publicly lookup-able top-up transaction record indexed by invoiceCode without raw PII.",
+      "type": "object",
+      "properties": {
+        "invoiceCode": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 40,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "gameId": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "gameName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "itemId": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "itemName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "playerId": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 50
+        },
+        "serverZone": {
+          "type": "string",
+          "maxLength": 30
+        },
+        "playerNickname": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "targetAccountKey": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "idVerificationSource": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "deliveryProofSn": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "fulfillmentProvider": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "paymentMethod": {
+          "type": "string",
+          "enum": ["QRIS", "DANA", "GOPAY", "OVO", "SHOPEEPAY", "VA_BCA", "VA_BRI", "VA_MANDIRI", "VA_BNI"]
+        },
+        "itemPrice": {
+          "type": "number"
+        },
+        "costPrice": {
+          "type": "number"
+        },
+        "adminFee": {
+          "type": "number"
+        },
+        "discountAmount": {
+          "type": "number"
+        },
+        "promoCode": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "totalAmount": {
+          "type": "number"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "paid", "processing", "success", "failed"]
+        },
+        "contactMasked": {
+          "type": "string",
+          "maxLength": 30
+        },
+        "paymentReference": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "qrisPayload": {
+          "type": "string",
+          "maxLength": 512
+        },
+        "deliveryLog": {
+          "type": "array"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "invoiceCode",
+        "gameId",
+        "gameName",
+        "itemId",
+        "itemName",
+        "playerId",
+        "serverZone",
+        "playerNickname",
+        "paymentMethod",
+        "itemPrice",
+        "costPrice",
+        "adminFee",
+        "totalAmount",
+        "status",
+        "contactMasked",
+        "paymentReference",
+        "qrisPayload",
+        "deliveryLog",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "OrderPrivate": {
+      "title": "OrderPrivate",
+      "description": "Admin-only private customer WhatsApp contact attached to an order.",
+      "type": "object",
+      "properties": {
+        "orderId": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 40,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "whatsapp": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 25
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["orderId", "whatsapp", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/catalog_games/{gameId}": {
+      "schema": { "$ref": "#/entities/CatalogGame" },
+      "description": "Public game catalog metadata managed by admin."
+    },
+    "/catalog_items/{itemId}": {
+      "schema": { "$ref": "#/entities/CatalogItem" },
+      "description": "Public top-up nominal items and custom admin prices."
+    },
+    "/store_settings/{settingId}": {
+      "schema": { "$ref": "#/entities/StoreSettings" },
+      "description": "Storefront payment destination settings (DANA, GoPay, QRIS)."
+    },
+    "/orders/{orderId}": {
+      "schema": { "$ref": "#/entities/Order" },
+      "description": "Top-up transaction orders lookup-able by invoice code and listable by admin."
+    },
+    "/orders/{orderId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/OrderPrivate" },
+      "description": "Isolated customer PII readable only by the store admin."
+    }
+  }
+}

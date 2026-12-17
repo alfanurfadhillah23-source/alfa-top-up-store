@@ -1,0 +1,6 @@
+{
+  "name": "Alfa TopUp Store",
+  "description": "Platform top-up game otomatis dengan QRIS, DANA, GoPay, Virtual Account, cek riwayat transaksi, dan dashboard admin kelola harga.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
