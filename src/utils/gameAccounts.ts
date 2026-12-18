@@ -29,6 +29,10 @@ const HOYO_SERVER_CODES: Record<string, string> = {
   'TW / HK / MO': 'os_cht',
 };
 
+export function getHoyoServerCode(zone: string): string {
+  return HOYO_SERVER_CODES[zone.trim()] || zone.trim();
+}
+
 const GAME_ACCOUNT_RULES: Record<string, GameAccountRule> = {
   mlbb: {
     gameId: 'mlbb',
@@ -81,7 +85,7 @@ const GAME_ACCOUNT_RULES: Record<string, GameAccountRule> = {
   valorant: {
     gameId: 'valorant',
     idLabel: 'Riot ID & Tagline',
-    idPattern: /^[^#\s][^#]{1,23}#[A-Za-z0-9]{2,8}$/,
+    idPattern: /^[^#\s][^#]{0,23}#[A-Za-z0-9]{2,8}$/,
     idRuleHint: 'Wajib menyertakan tanda # dan Tag (contoh: AlfaPro#ID1).',
     idErrorMessage: 'Format Riot ID Valorant wajib menyertakan tagar #, contoh: AlfaPro#ID1.',
     zoneMode: 'none',
@@ -91,7 +95,7 @@ const GAME_ACCOUNT_RULES: Record<string, GameAccountRule> = {
   'lol-wild-rift': {
     gameId: 'lol-wild-rift',
     idLabel: 'Riot ID & Tagline',
-    idPattern: /^[^#\s][^#]{1,23}#[A-Za-z0-9]{2,8}$/,
+    idPattern: /^[^#\s][^#]{0,23}#[A-Za-z0-9]{2,8}$/,
     idRuleHint: 'Wajib menyertakan tanda # dan Tag (contoh: Summoner#ID26).',
     idErrorMessage: 'Format Riot ID Wild Rift wajib menyertakan tagar #, contoh: Summoner#ID26.',
     zoneMode: 'none',

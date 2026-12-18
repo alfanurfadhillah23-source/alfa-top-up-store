@@ -384,6 +384,62 @@ export async function fetchProviderStatus(idToken?: string): Promise<ProviderSta
   };
 }
 
+export interface DistributorTestResult {
+  ok: boolean;
+  configured: boolean;
+  provider: string;
+  readiness: {
+    apiConnected: boolean;
+    balanceOk: boolean;
+    balance: number | null;
+    totalServices: number;
+    mlbbCount: number;
+    ffCount: number;
+    mlbbReady: boolean;
+    ffReady: boolean;
+    supportedGamesCount?: number;
+    totalCatalogGames?: number;
+    webhookConfigured: boolean;
+  };
+  message?: string;
+  error?: string;
+}
+
+export async function testDistributorConnectionForAdmin(
+  idToken: string
+): Promise<DistributorTestResult> {
+  try {
+    const res = await fetch('/api/test-distributor', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${idToken}`,
+      },
+    });
+    return (await res.json()) as DistributorTestResult;
+  } catch {
+    return {
+      ok: false,
+      configured: false,
+      provider: 'none',
+      readiness: {
+        apiConnected: false,
+        balanceOk: false,
+        balance: null,
+        totalServices: 0,
+        mlbbCount: 0,
+        ffCount: 0,
+        mlbbReady: false,
+        ffReady: false,
+        supportedGamesCount: 0,
+        totalCatalogGames: 20,
+        webhookConfigured: false,
+      },
+      error: 'Gagal menghubungi server untuk mengetes koneksi distributor.',
+    };
+  }
+}
+
 export async function dispatchOfficialFulfillment(params: {
   idToken: string;
   order: OrderRecord;

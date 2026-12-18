@@ -28,7 +28,7 @@ export function Navbar({
   return (
     <header className="sticky top-0 z-40 bg-[#0B1120]/95 backdrop-blur border-b border-slate-800/90 text-white">
       <div aria-hidden="true" className="h-[2.5px] w-full alfa-brand-rail" />
-      <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-8">
+      <div className="max-w-6xl mx-auto px-4 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-8">
         {/* Zone 1: Single-line Brand Logo + Wordmark */}
         <button
           type="button"

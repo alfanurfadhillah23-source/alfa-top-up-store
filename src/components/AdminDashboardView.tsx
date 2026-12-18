@@ -27,6 +27,7 @@ import {
   checkH2hStatusOnServer,
   deleteCatalogItem,
   dispatchOfficialFulfillment,
+  type DistributorTestResult,
   fetchProviderStatus,
   getOrderPrivateWhatsapp,
   listAllOrdersForAdmin,
@@ -37,6 +38,7 @@ import {
   saveStoreSettings,
   subscribeAdminOrders,
   syncDistributorSkusForAdmin,
+  testDistributorConnectionForAdmin,
   updateOrderStatusByAdmin,
 } from '../services/storeService';
 import type {
@@ -141,6 +143,8 @@ export function AdminDashboardView({
   const [isUpdatingOrder, setIsUpdatingOrder] = useState(false);
   const [fulfillNotice, setFulfillNotice] = useState<string | null>(null);
   const [providerStatus, setProviderStatus] = useState<ProviderStatusInfo | null>(null);
+  const [distributorTest, setDistributorTest] = useState<DistributorTestResult | null>(null);
+  const [isTestingDistributor, setIsTestingDistributor] = useState(false);
 
   // Store Settings Form
   const [settingsForm, setSettingsForm] = useState<StoreSettings>(settings);
@@ -286,6 +290,14 @@ export function AdminDashboardView({
         const token = await user.getIdToken();
         for (const ord of paidQueue.slice(0, 3)) {
           autoAttemptedRef.current.add(ord.invoiceCode);
+          const existingH2h = await checkH2hStatusOnServer(ord.invoiceCode);
+          if (existingH2h.ok && existingH2h.found && existingH2h.orderStatus) {
+            await updateOrderStatusByAdmin(ord, existingH2h.orderStatus, existingH2h.message, {
+              deliveryProofSn: existingH2h.sn || ord.deliveryProofSn || '',
+              fulfillmentProvider: existingH2h.provider || 'h2h_provider',
+            });
+            continue;
+          }
           const matchedItem = items.find((i) => i.id === ord.itemId);
           const res = await dispatchOfficialFulfillment({
             idToken: token,
@@ -698,6 +710,22 @@ export function AdminDashboardView({
     }
   };
 
+  const handleRunDistributorTest = async () => {
+    if (!user) return;
+    setIsTestingDistributor(true);
+    try {
+      const token = await user.getIdToken();
+      const [testRes, statusRes] = await Promise.all([
+        testDistributorConnectionForAdmin(token),
+        fetchProviderStatus(token),
+      ]);
+      setDistributorTest(testRes);
+      setProviderStatus(statusRes);
+    } finally {
+      setIsTestingDistributor(false);
+    }
+  };
+
   const handleSaveSettings = async (e: React.FormEvent) => {
     e.preventDefault();
     setSettingsNotice(null);
@@ -951,32 +979,87 @@ export function AdminDashboardView({
           {/* TAB 1: OVERVIEW */}
           {activeTab === 'overview' && (
             <>
-              {/* Instant < 1 Minute H2H Readiness Banner */}
-              <div className="bg-white border border-slate-200 rounded-2xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                <div className="space-y-1">
-                  <div className="flex items-center gap-2">
-                    <Zap className="w-4 h-4 text-sky-600 shrink-0" />
-                    <h2 className="font-display text-sm font-bold text-slate-900">
-                      Status Pengiriman Instan (&lt; 1 Menit) Semua 20 Game
-                    </h2>
+              {/* Instant < 1 Minute H2H Readiness Banner & Live Business Launch Tester */}
+              <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                  <div className="space-y-1">
+                    <div className="flex items-center gap-2">
+                      <Zap className="w-4 h-4 text-sky-600 shrink-0" />
+                      <h2 className="font-display text-sm font-bold text-slate-900">
+                        Kesiapan Buka Usaha &amp; Pengiriman Instan (&lt; 1 Menit) Semua Game
+                      </h2>
+                    </div>
+                    <p className="text-xs text-slate-600 leading-relaxed">
+                      {providerStatus?.liveAutoFulfillment
+                        ? `Terhubung ke distributor resmi (${providerStatus.digiflazzConfigured ? 'Digiflazz' : 'VIP Reseller'}) — mode otomatis langsung aktif (< 1 menit untuk MLBB, Free Fire & 20 game). ${
+                            items.filter((i) => Boolean(i.providerSku?.trim())).length
+                          } dari ${items.length} paket sudah memiliki SKU otomatis.`
+                        : 'Tambahkan DIGIFLAZZ_USERNAME & DIGIFLAZZ_API_KEY (atau VIP_RESELLER_API_ID & VIP_RESELLER_API_KEY) di Secrets server agar Mobile Legends, Free Fire, dan seluruh 20 game langsung masuk otomatis dalam hitungan detik tanpa tunggu Admin.'}
+                    </p>
                   </div>
-                  <p className="text-xs text-slate-600">
-                    {providerStatus?.liveAutoFulfillment
-                      ? `Terhubung ke distributor resmi (${providerStatus.digiflazzConfigured ? 'Digiflazz' : 'VIP Reseller'}) — mode otomatis langsung aktif (< 1 menit untuk paket & angka bebas). ${
-                          items.filter((i) => Boolean(i.providerSku?.trim())).length
-                        } dari ${items.length} paket sudah memiliki SKU otomatis.`
-                      : 'Tambahkan DIGIFLAZZ_USERNAME & DIGIFLAZZ_API_KEY (atau VIP_RESELLER_API_ID & VIP_RESELLER_API_KEY) di Secrets server agar seluruh 20 game (paket & angka bebas) langsung masuk otomatis dalam hitungan detik tanpa tunggu Admin.'}
-                  </p>
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => void handleRunDistributorTest()}
+                      disabled={isTestingDistributor}
+                      className="px-3.5 py-2 text-xs font-semibold text-white bg-slate-900 rounded-xl hover:bg-slate-800 disabled:opacity-50 cursor-pointer whitespace-nowrap"
+                    >
+                      {isTestingDistributor ? 'Mengetes Koneksi...' : 'Tes Koneksi & Kesiapan'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('pricing')}
+                      className="px-3.5 py-2 text-xs font-semibold text-sky-700 bg-sky-50 border border-sky-200 rounded-xl hover:bg-sky-100 cursor-pointer whitespace-nowrap"
+                    >
+                      Kelola SKU ({items.filter((i) => Boolean(i.providerSku?.trim())).length}/{items.length})
+                    </button>
+                  </div>
                 </div>
-                <div className="flex flex-wrap items-center gap-2 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => setActiveTab('pricing')}
-                    className="px-3.5 py-2 text-xs font-semibold text-sky-700 bg-sky-50 border border-sky-200 rounded-xl hover:bg-sky-100 cursor-pointer"
+
+                {distributorTest && (
+                  <div
+                    className={`p-4 rounded-xl border text-xs space-y-2.5 ${
+                      distributorTest.ok
+                        ? 'bg-emerald-50/70 border-emerald-200 text-emerald-950'
+                        : 'bg-amber-50/70 border-amber-200 text-amber-950'
+                    }`}
                   >
-                    Kelola SKU Produk ({items.filter((i) => Boolean(i.providerSku?.trim())).length}/{items.length})
-                  </button>
-                </div>
+                    <p className="font-semibold">
+                      {distributorTest.message || distributorTest.error}
+                    </p>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 pt-1 font-mono-tabular">
+                      <div className="p-2.5 rounded-lg bg-white/80 border border-slate-200/80">
+                        <span className="text-slate-500 block">1. API Distributor</span>
+                        <span className="font-semibold text-slate-900">
+                          {distributorTest.readiness.apiConnected
+                            ? `Terhubung (${distributorTest.provider})`
+                            : 'Belum Terhubung'}
+                        </span>
+                      </div>
+                      <div className="p-2.5 rounded-lg bg-white/80 border border-slate-200/80">
+                        <span className="text-slate-500 block">2. Saldo Deposit</span>
+                        <span className="font-semibold text-slate-900">
+                          {distributorTest.readiness.balance !== null
+                            ? formatRupiah(distributorTest.readiness.balance)
+                            : 'Belum Tersedia'}
+                        </span>
+                      </div>
+                      <div className="p-2.5 rounded-lg bg-white/80 border border-slate-200/80">
+                        <span className="text-slate-500 block">3. MLBB &amp; Free Fire</span>
+                        <span className="font-semibold text-slate-900">
+                          {distributorTest.readiness.mlbbCount} MLBB · {distributorTest.readiness.ffCount} FF SKU
+                        </span>
+                      </div>
+                      <div className="p-2.5 rounded-lg bg-white/80 border border-slate-200/80">
+                        <span className="text-slate-500 block">4. Kesiapan 20 Game</span>
+                        <span className="font-semibold text-slate-900">
+                          {distributorTest.readiness.supportedGamesCount ?? 0} /{' '}
+                          {distributorTest.readiness.totalCatalogGames ?? games.length} Game ({distributorTest.readiness.totalServices} SKU)
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                )}
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -1608,12 +1691,35 @@ export function AdminDashboardView({
                   <span className="font-mono-tabular font-semibold">VIP_RESELLER_API_ID</span> &amp;{' '}
                   <span className="font-mono-tabular font-semibold">VIP_RESELLER_API_KEY</span>) terisi dan saldo deposit tersedia, semua 20 game (paket hemat &amp; nominal angka bebas) otomatis diteruskan langsung dalam 5–60 detik setelah konfirmasi bayar tanpa perlu tindakan manual Admin.
                 </p>
-                {providerStatus?.digiflazzBalance !== null &&
-                  providerStatus?.digiflazzBalance !== undefined && (
+                <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                  {providerStatus?.digiflazzBalance !== null &&
+                  providerStatus?.digiflazzBalance !== undefined ? (
                     <p className="text-xs font-semibold text-emerald-700 font-mono-tabular">
                       Saldo Deposit Digiflazz: {formatRupiah(providerStatus.digiflazzBalance)}
                     </p>
+                  ) : (
+                    <span className="text-xs text-slate-500">
+                      Cek koneksi API, saldo deposit, dan ketersediaan SKU MLBB/Free Fire:
+                    </span>
                   )}
+                  <button
+                    type="button"
+                    onClick={() => void handleRunDistributorTest()}
+                    disabled={isTestingDistributor}
+                    className="px-3.5 py-2 text-xs font-semibold text-white bg-slate-900 rounded-xl hover:bg-slate-800 disabled:opacity-50 cursor-pointer whitespace-nowrap"
+                  >
+                    {isTestingDistributor ? 'Mengetes Koneksi...' : 'Tes Koneksi & Kesiapan'}
+                  </button>
+                </div>
+                {distributorTest && (
+                  <p
+                    className={`text-xs font-medium pt-1 ${
+                      distributorTest.ok ? 'text-emerald-700' : 'text-amber-800'
+                    }`}
+                  >
+                    {distributorTest.message || distributorTest.error}
+                  </p>
+                )}
               </div>
 
               {settingsNotice && (

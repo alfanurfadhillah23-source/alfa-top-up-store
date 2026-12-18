@@ -62,25 +62,25 @@ export interface DistributorServiceItem {
 
 const GAME_BRAND_KEYWORDS: Record<string, string[]> = {
   mlbb: ['mobile legends', 'mobile legend', 'mlbb'],
-  'free-fire': ['free fire', 'ff ', 'freefire'],
+  'free-fire': ['free fire', 'freefire', 'garena free fire'],
   'pubg-mobile': ['pubg mobile', 'pubgm', 'pubg'],
   valorant: ['valorant'],
   'genshin-impact': ['genshin impact', 'genshin'],
-  'magic-chess-go-go': ['magic chess', 'mcgg'],
+  'magic-chess-go-go': ['magic chess', 'mcgg', 'magic chess: go go'],
   'delta-force': ['delta force'],
-  'arknights-endfield': ['arknights', 'endfield'],
+  'arknights-endfield': ['arknights', 'endfield', 'arknights: endfield'],
   'fc-mobile': ['fc mobile', 'fifa mobile', 'ea sports fc'],
   'honkai-star-rail': ['honkai star rail', 'honkai: star rail', 'hsr'],
   'zenless-zone-zero': ['zenless zone zero', 'zenless', 'zzz'],
   'wuthering-waves': ['wuthering waves', 'wuwa'],
-  'blood-strike': ['blood strike'],
+  'blood-strike': ['blood strike', 'bloodstrike'],
   'arena-breakout': ['arena breakout'],
   efootball: ['efootball', 'e-football', 'pes'],
   'honor-of-kings': ['honor of kings', 'hok'],
   'lol-wild-rift': ['wild rift', 'league of legends'],
   'cod-mobile': ['call of duty', 'cod mobile', 'codm'],
   roblox: ['roblox'],
-  'steam-wallet': ['steam'],
+  'steam-wallet': ['steam', 'steam wallet'],
 };
 
 const SPECIAL_KEYWORD_MATCHERS: Array<{ test: RegExp; matchAny: RegExp }> = [
@@ -90,6 +90,7 @@ const SPECIAL_KEYWORD_MATCHERS: Array<{ test: RegExp; matchAny: RegExp }> = [
   { test: /inter-?knot/i, matchAny: /inter-?knot/i },
   { test: /lunite\s*subscription/i, matchAny: /subscription|monthly/i },
   { test: /membership\s*mingguan/i, matchAny: /mingguan|weekly/i },
+  { test: /membership\s*bulanan/i, matchAny: /bulanan|monthly/i },
   { test: /star\s*pass/i, matchAny: /star\s*pass/i },
   { test: /battle\s*pass/i, matchAny: /battle\s*pass/i },
   { test: /protocol\s*supply|monthly\s*pass/i, matchAny: /supply|monthly/i },
@@ -171,17 +172,38 @@ export interface PlannedFulfillmentStep {
   quantity: number;
 }
 
+export interface PlanFulfillmentOptions {
+  allowMinimumCover?: boolean;
+  maxSteps?: number;
+}
+
+function parseServiceDenom(svcName: string): number {
+  const norm = svcName.replace(/(\d)\.(\d{3})\b/g, '$1$2');
+  const m = norm.match(/\b(\d{1,7})\b/);
+  if (!m) return 0;
+  let val = Number(m[1]);
+  if (!Number.isFinite(val) || val <= 0) return 0;
+  // Handle "45K" shorthand for IDR vouchers
+  const kMatch = norm.match(new RegExp(`\\b${m[1]}\\s*k\\b`, 'i'));
+  if (kMatch && val < 10000) {
+    val *= 1000;
+  }
+  return val;
+}
+
 /**
  * Resolves either a single exact SKU match OR (for custom nominal orders)
- * a bounded exact decomposition (<= 3 official SKU dispatches) whose sum equals the requested quantity.
+ * a bounded exact DP decomposition (default <= 8 official SKU dispatches) whose sum equals targetQty,
+ * with optional minimum-cover fallback (>= targetQty) so arbitrary custom numbers never get stranded.
  */
 export function planDistributorFulfillment(
   services: DistributorServiceItem[],
-  params: { gameId: string; itemId?: string; itemName: string }
+  params: { gameId: string; itemId?: string; itemName: string },
+  options: PlanFulfillmentOptions = {}
 ): PlannedFulfillmentStep[] {
   const exact = findMatchingDistributorService(services, params);
   if (exact) {
-    return [{ sku: exact.sku, name: exact.name, quantity: 1 }];
+    return [{ sku: exact.sku, name: exact.name, quantity: parseServiceDenom(exact.name) || 1 }];
   }
 
   const isCustomOrder =
@@ -192,19 +214,19 @@ export function planDistributorFulfillment(
   const cleanNormalized = params.itemName.replace(/(\d)\.(\d{3})\b/g, '$1$2');
   const targetMatch = cleanNormalized.match(/\b(\d{1,7})\b/);
   if (!targetMatch) return [];
-  const targetQty = Number(targetMatch[1]);
+  let targetQty = Number(targetMatch[1]);
   if (!Number.isFinite(targetQty) || targetQty <= 0) return [];
+  if (/\(\s*x\s*rp\s*1000\s*\)/i.test(cleanNormalized) && targetQty < 1000) {
+    targetQty *= 1000;
+  }
 
   const candidates = getGameCandidates(services, params.gameId);
   const denomMap = new Map<number, DistributorServiceItem>();
 
   for (const svc of candidates) {
     if (MEMBERSHIP_EXCLUSION_REGEX.test(svc.name)) continue;
-    const svcNorm = svc.name.replace(/(\d)\.(\d{3})\b/g, '$1$2');
-    const svcNum = svcNorm.match(/\b(\d{1,7})\b/);
-    if (!svcNum) continue;
-    const denom = Number(svcNum[1]);
-    if (!Number.isFinite(denom) || denom <= 0 || denom > targetQty) continue;
+    const denom = parseServiceDenom(svc.name);
+    if (!Number.isFinite(denom) || denom <= 0) continue;
 
     const existing = denomMap.get(denom);
     if (
@@ -216,53 +238,142 @@ export function planDistributorFulfillment(
     }
   }
 
-  const denoms = Array.from(denomMap.keys()).sort((a, b) => b - a);
-  if (denoms.length === 0) return [];
+  const allDenoms = Array.from(denomMap.keys()).sort((a, b) => b - a);
+  if (allDenoms.length === 0) return [];
 
-  // Exact <= 3-SKU bounded search prioritizing minimum steps then minimum total distributor price
-  let bestCombo: DistributorServiceItem[] | null = null;
-  let bestCost = Number.MAX_SAFE_INTEGER;
+  const maxSteps = Math.max(1, Math.min(12, options.maxSteps ?? 8));
+  const underDenoms = allDenoms.filter((d) => d <= targetQty);
 
-  for (let i = 0; i < denoms.length; i += 1) {
-    const d1 = denoms[i];
-    const s1 = denomMap.get(d1)!;
-    if (d1 === targetQty) {
-      return [{ sku: s1.sku, name: s1.name, quantity: d1 }];
+  // Single exact hit
+  if (denomMap.has(targetQty)) {
+    const s = denomMap.get(targetQty)!;
+    return [{ sku: s.sku, name: s.name, quantity: targetQty }];
+  }
+
+  // Exact DP over sums <= targetQty when targetQty is reasonably bounded
+  if (underDenoms.length > 0 && targetQty <= 25000) {
+    interface DpEntry {
+      steps: number;
+      cost: number;
+      prevSum: number;
+      denomUsed: number;
     }
-    for (let j = i; j < denoms.length; j += 1) {
-      const d2 = denoms[j];
-      const s2 = denomMap.get(d2)!;
-      const sum2 = d1 + d2;
-      if (sum2 === targetQty) {
-        const cost2 = (s1.price ?? 0) + (s2.price ?? 0);
-        if (!bestCombo || bestCombo.length > 2 || cost2 < bestCost) {
-          bestCombo = [s1, s2];
-          bestCost = cost2;
+    const dp: Array<DpEntry | null> = new Array(targetQty + 1).fill(null);
+    dp[0] = { steps: 0, cost: 0, prevSum: -1, denomUsed: 0 };
+
+    for (let sum = 0; sum < targetQty; sum += 1) {
+      const cur = dp[sum];
+      if (!cur || cur.steps >= maxSteps) continue;
+      for (const d of underDenoms) {
+        const nextSum = sum + d;
+        if (nextSum > targetQty) continue;
+        const svc = denomMap.get(d)!;
+        const nextSteps = cur.steps + 1;
+        const nextCost = cur.cost + (svc.price ?? 0);
+        const existing = dp[nextSum];
+        if (
+          !existing ||
+          nextSteps < existing.steps ||
+          (nextSteps === existing.steps && nextCost < existing.cost)
+        ) {
+          dp[nextSum] = {
+            steps: nextSteps,
+            cost: nextCost,
+            prevSum: sum,
+            denomUsed: d,
+          };
         }
       }
-      if (sum2 < targetQty && (!bestCombo || bestCombo.length > 2)) {
-        for (let k = j; k < denoms.length; k += 1) {
-          const d3 = denoms[k];
-          if (sum2 + d3 === targetQty) {
-            const s3 = denomMap.get(d3)!;
-            const cost3 = (s1.price ?? 0) + (s2.price ?? 0) + (s3.price ?? 0);
-            if (!bestCombo || cost3 < bestCost) {
-              bestCombo = [s1, s2, s3];
-              bestCost = cost3;
-            }
+    }
+
+    if (dp[targetQty]) {
+      const picked: number[] = [];
+      let cursor = targetQty;
+      while (cursor > 0 && dp[cursor]) {
+        const entry = dp[cursor]!;
+        picked.push(entry.denomUsed);
+        cursor = entry.prevSum;
+      }
+      picked.sort((a, b) => b - a);
+      return picked.map((d) => {
+        const svc = denomMap.get(d)!;
+        return { sku: svc.sku, name: svc.name, quantity: d };
+      });
+    }
+
+    // Minimum-cover fallback: build exact remainder with smallest denomination >= targetQty (never under-deliver!)
+    if (options.allowMinimumCover) {
+      const overDenoms = allDenoms.filter((d) => d >= targetQty).sort((a, b) => a - b);
+      let bestOverSum = overDenoms[0] ?? Number.MAX_SAFE_INTEGER;
+      let bestOverSteps: number[] = overDenoms[0] ? [overDenoms[0]] : [];
+
+      const smallest = underDenoms[underDenoms.length - 1];
+      for (let base = targetQty - 1; base >= Math.max(0, targetQty - smallest); base -= 1) {
+        const entry = dp[base];
+        if (!entry || entry.steps >= maxSteps) continue;
+        const needed = targetQty - base;
+        const coverDenom =
+          allDenoms.filter((d) => d >= needed).sort((a, b) => a - b)[0] ?? smallest;
+        const candidateSum = base + coverDenom;
+        if (candidateSum >= targetQty && candidateSum < bestOverSum) {
+          const steps: number[] = [coverDenom];
+          let cursor = base;
+          while (cursor > 0 && dp[cursor]) {
+            steps.push(dp[cursor]!.denomUsed);
+            cursor = dp[cursor]!.prevSum;
+          }
+          if (steps.length <= maxSteps) {
+            bestOverSum = candidateSum;
+            bestOverSteps = steps.sort((a, b) => b - a);
           }
         }
       }
+
+      if (bestOverSteps.length > 0) {
+        return bestOverSteps.map((d) => {
+          const svc = denomMap.get(d)!;
+          return { sku: svc.sku, name: svc.name, quantity: d };
+        });
+      }
+    }
+    return [];
+  }
+
+  // Greedy decomposition for huge quantities (> 25000) capped at maxSteps
+  if (underDenoms.length > 0) {
+    let remaining = targetQty;
+    const greedy: number[] = [];
+    for (let s = 0; s < maxSteps && remaining > 0; s += 1) {
+      const pick = underDenoms.find((d) => d <= remaining);
+      if (!pick) break;
+      greedy.push(pick);
+      remaining -= pick;
+    }
+    if (remaining === 0 && greedy.length > 0) {
+      return greedy.map((d) => {
+        const svc = denomMap.get(d)!;
+        return { sku: svc.sku, name: svc.name, quantity: d };
+      });
+    }
+    if (options.allowMinimumCover && greedy.length < maxSteps && remaining > 0) {
+      const coverDenom =
+        allDenoms.filter((d) => d >= remaining).sort((a, b) => a - b)[0] ??
+        underDenoms[underDenoms.length - 1];
+      const covered = [...greedy, coverDenom].sort((a, b) => b - a);
+      return covered.map((d) => {
+        const svc = denomMap.get(d)!;
+        return { sku: svc.sku, name: svc.name, quantity: d };
+      });
+    }
+  } else if (options.allowMinimumCover) {
+    const smallestOver = allDenoms.filter((d) => d >= targetQty).sort((a, b) => a - b)[0];
+    if (smallestOver) {
+      const svc = denomMap.get(smallestOver)!;
+      return [{ sku: svc.sku, name: svc.name, quantity: smallestOver }];
     }
   }
 
-  if (!bestCombo) return [];
-
-  return bestCombo.map((svc) => {
-    const svcNorm = svc.name.replace(/(\d)\.(\d{3})\b/g, '$1$2');
-    const qty = Number(svcNorm.match(/\b(\d{1,7})\b/)?.[1] ?? 1);
-    return { sku: svc.sku, name: svc.name, quantity: qty };
-  });
+  return [];
 }
 
 export interface SkuSyncProposal {

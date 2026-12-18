@@ -87,6 +87,9 @@ export function InvoiceView({
     currentOrder.status === 'processing' &&
     (currentOrder.fulfillmentProvider === 'digiflazz' ||
       currentOrder.fulfillmentProvider === 'vip_reseller');
+  const shouldPollH2h =
+    isLiveH2hPending ||
+    (currentOrder.status === 'paid' && Boolean(providerStatus?.liveAutoFulfillment));
 
   useEffect(() => {
     if (currentOrder.status !== 'paid' && currentOrder.status !== 'processing') return;
@@ -123,7 +126,7 @@ export function InvoiceView({
     };
 
     void runCheck(false);
-    if (!isLiveH2hPending) {
+    if (!shouldPollH2h) {
       return () => {
         cancelled = true;
       };
@@ -141,7 +144,7 @@ export function InvoiceView({
       cancelled = true;
       clearInterval(timer);
     };
-  }, [isLiveH2hPending, currentOrder.invoiceCode, currentOrder.status]);
+  }, [shouldPollH2h, currentOrder.invoiceCode, currentOrder.status]);
 
   const statusMeta = getOrderStatusMeta(currentOrder.status);
   const methodDef = getPaymentMethodDefinition(currentOrder.paymentMethod);

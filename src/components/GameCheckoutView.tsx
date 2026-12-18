@@ -2,6 +2,7 @@ import { useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   CheckCircle2,
+  HelpCircle,
   Loader2,
   SearchCheck,
   ShieldAlert,
@@ -24,7 +25,7 @@ import {
   verifyPlayerIdOnServer,
   verifyPromoCodeOnServer,
 } from '../services/storeService';
-import { getGameAccountRule } from '../utils/gameAccounts';
+import { getGameAccountRule, validateGameAccountId } from '../utils/gameAccounts';
 import { validateCheckoutForm } from '../utils/orders';
 import {
   buildCustomCatalogItem,
@@ -45,6 +46,19 @@ interface GameCheckoutViewProps {
   onBack: () => void;
   onOrderCreated: (order: OrderRecord) => void;
 }
+
+const CUSTOM_QUICK_AMOUNTS_BY_GAME: Record<string, number[]> = {
+  valorant: [125, 475, 1000, 2050],
+  'pubg-mobile': [60, 325, 660, 1800],
+  'steam-wallet': [45, 90, 120, 250],
+  'arknights-endfield': [30, 60, 98, 198],
+  efootball: [130, 260, 580, 1040],
+  roblox: [80, 400, 800, 1700],
+  'genshin-impact': [60, 300, 980, 1980],
+  'honkai-star-rail': [60, 300, 980, 1980],
+  'zenless-zone-zero': [60, 300, 980, 1980],
+  'wuthering-waves': [60, 300, 980, 1980],
+};
 
 export function GameCheckoutView({
   game,
@@ -67,7 +81,8 @@ export function GameCheckoutView({
   const accountRule = useMemo(() => getGameAccountRule(game), [game]);
   const isCustomEnabled = game.customEnabled !== false;
   const customUnitName = (game.customUnitName || 'Unit').trim();
-  const defaultCustomQty = 100;
+  const customQuickAmounts = CUSTOM_QUICK_AMOUNTS_BY_GAME[game.id] ?? [50, 100, 250, 500, 1000];
+  const defaultCustomQty = customQuickAmounts[1] ?? customQuickAmounts[0] ?? 100;
 
   const [playerId, setPlayerId] = useState('');
   const [serverZone, setServerZone] = useState(
@@ -78,11 +93,13 @@ export function GameCheckoutView({
   const [playerNickname, setPlayerNickname] = useState('');
   const [idCheckState, setIdCheckState] = useState<PlayerIdVerificationResult | null>(null);
   const [isCheckingId, setIsCheckingId] = useState(false);
+  const [showIdGuide, setShowIdGuide] = useState(false);
 
   const [whatsapp, setWhatsapp] = useState('');
   const [nominalMode, setNominalMode] = useState<'preset' | 'custom'>(
     gameItems.length > 0 ? 'preset' : 'custom'
   );
+  const [presetCategoryFilter, setPresetCategoryFilter] = useState<string>('Semua');
   const [customQtyInput, setCustomQtyInput] = useState(String(defaultCustomQty));
   const [selectedItemId, setSelectedItemId] = useState<string | null>(
     gameItems[0]?.id ?? null
@@ -113,7 +130,17 @@ export function GameCheckoutView({
     [game, parsedCustomQty]
   );
 
-  const customQuickAmounts = [50, 100, 250, 500, 1000];
+  const presetCategories = useMemo(() => {
+    const cats = Array.from(new Set(gameItems.map((i) => i.category)));
+    return cats.length > 1 ? ['Semua', ...cats] : [];
+  }, [gameItems]);
+
+  const visiblePresetItems = useMemo(() => {
+    if (presetCategoryFilter === 'Semua' || presetCategories.length === 0) {
+      return gameItems;
+    }
+    return gameItems.filter((i) => i.category === presetCategoryFilter);
+  }, [gameItems, presetCategoryFilter, presetCategories.length]);
 
   const selectedItem = useMemo(() => {
     if (nominalMode === 'custom' && isCustomEnabled) {
@@ -195,14 +222,19 @@ export function GameCheckoutView({
     }
   };
 
-  const handleVerifyPlayerId = async (): Promise<PlayerIdVerificationResult | null> => {
+  const handleVerifyPlayerId = async (
+    overridePlayerId?: string,
+    overrideServerZone?: string
+  ): Promise<PlayerIdVerificationResult | null> => {
+    const pid = overridePlayerId ?? playerId;
+    const sz = overrideServerZone ?? serverZone;
     setSubmitError(null);
     setIsCheckingId(true);
     try {
       const result = await verifyPlayerIdOnServer({
         gameId: game.id,
-        playerId,
-        serverZone,
+        playerId: pid,
+        serverZone: sz,
       });
       setIdCheckState(result);
       if (result.verified) {
@@ -221,6 +253,22 @@ export function GameCheckoutView({
       return fallbackErr;
     } finally {
       setIsCheckingId(false);
+    }
+  };
+
+  const handleAutoCheckOnBlur = (
+    overridePlayerId?: string,
+    overrideServerZone?: string
+  ) => {
+    const pid = overridePlayerId ?? playerId;
+    const sz = overrideServerZone ?? serverZone;
+    const check = validateGameAccountId(game, pid, sz);
+    if (
+      check.valid &&
+      !isCheckingId &&
+      (!idCheckState?.verified || idCheckState.targetAccountKey !== check.targetAccountKey)
+    ) {
+      void handleVerifyPlayerId(check.playerId, check.serverZone);
     }
   };
 
@@ -289,9 +337,10 @@ export function GameCheckoutView({
       verifiedPromoSecretRef.current = '';
       onOrderCreated(order);
     } catch (err) {
+      const rawMsg = err instanceof Error ? err.message.trim() : '';
       setSubmitError(
-        err instanceof Error && err.message && !err.message.includes('Firebase')
-          ? err.message
+        rawMsg && !rawMsg.includes('Firebase') && !rawMsg.startsWith('{')
+          ? rawMsg
           : 'Gagal membuat pesanan. Pastikan koneksi internet aktif dan coba lagi.'
       );
     } finally {
@@ -300,7 +349,7 @@ export function GameCheckoutView({
   };
 
   return (
-    <main className="max-w-6xl mx-auto px-4 sm:px-6 py-8 lg:py-12 alfa-fade-up">
+    <main className="max-w-6xl mx-auto px-4 sm:px-6 pt-8 pb-24 lg:py-12">
       <button
         type="button"
         onClick={onBack}
@@ -311,7 +360,7 @@ export function GameCheckoutView({
       </button>
 
       {/* Game Header Summary */}
-      <div className="relative overflow-hidden bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 mb-8 flex flex-col sm:flex-row items-start sm:items-center gap-5 shadow-xs">
+      <div className="relative overflow-hidden bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 mb-8 flex flex-col sm:flex-row items-start sm:items-center gap-5 shadow-xs alfa-fade-up">
         <div aria-hidden="true" className="absolute inset-x-0 top-0 h-[3px] alfa-brand-rail" />
         <div className="w-28 sm:w-36 rounded-xl overflow-hidden shrink-0 border border-slate-200">
           <GameArtwork game={game} className="w-full aspect-[4/3]" />
@@ -338,7 +387,7 @@ export function GameCheckoutView({
           <div className="lg:col-span-7 space-y-6">
             {/* Step 1: Account Details & Per-Game ID Verification */}
             <section className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6">
-              <div className="flex flex-wrap items-start justify-between gap-2 mb-4">
+              <div className="flex flex-wrap items-start justify-between gap-3 mb-4">
                 <div>
                   <h2 className="font-display text-lg font-semibold text-slate-900">
                     1. Masukkan &amp; Cek ID Akun {game.name}
@@ -347,7 +396,31 @@ export function GameCheckoutView({
                     {accountRule.supportsLiveLookupNote}
                   </p>
                 </div>
+                <button
+                  type="button"
+                  onClick={() => setShowIdGuide((prev) => !prev)}
+                  aria-expanded={showIdGuide}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-sky-700 bg-sky-50 border border-sky-200 rounded-lg hover:bg-sky-100 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  <HelpCircle className="w-3.5 h-3.5" />
+                  Cara Lihat ID?
+                </button>
               </div>
+
+              {showIdGuide && (
+                <div className="mb-4 p-3.5 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-700 space-y-1 leading-relaxed">
+                  <p className="font-semibold text-slate-900">
+                    Panduan Mengisi ID {game.name}:
+                  </p>
+                  <p>{game.instructions}</p>
+                  <p className="font-mono-tabular text-slate-600 pt-0.5">
+                    Format: {game.idPlaceholder}
+                    {accountRule.zoneMode !== 'none' && game.zonePlaceholder
+                      ? ` · ${accountRule.zoneLabel || 'Zone'}: ${game.zonePlaceholder}`
+                      : ''}
+                  </p>
+                </div>
+              )}
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div className={accountRule.zoneMode !== 'none' ? '' : 'sm:col-span-2'}>
@@ -362,6 +435,7 @@ export function GameCheckoutView({
                     type="text"
                     value={playerId}
                     onChange={(e) => handlePlayerIdChange(e.target.value)}
+                    onBlur={() => handleAutoCheckOnBlur()}
                     placeholder={game.idPlaceholder || 'Masukkan User ID'}
                     className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-sky-600 focus:border-sky-600 font-mono-tabular"
                   />
@@ -385,7 +459,11 @@ export function GameCheckoutView({
                       <select
                         id="server-zone-input"
                         value={serverZone}
-                        onChange={(e) => handleServerZoneChange(e.target.value)}
+                        onChange={(e) => {
+                          const next = e.target.value;
+                          handleServerZoneChange(next);
+                          handleAutoCheckOnBlur(playerId, next);
+                        }}
                         className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-sky-600 focus:border-sky-600"
                       >
                         {accountRule.zoneOptions.map((opt) => (
@@ -401,6 +479,7 @@ export function GameCheckoutView({
                         inputMode="numeric"
                         value={serverZone}
                         onChange={(e) => handleServerZoneChange(e.target.value)}
+                        onBlur={() => handleAutoCheckOnBlur()}
                         placeholder={game.zonePlaceholder || 'Zone / Server'}
                         className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-sky-600 focus:border-sky-600 font-mono-tabular"
                       />
@@ -438,7 +517,7 @@ export function GameCheckoutView({
                   </div>
                   <button
                     type="button"
-                    onClick={handleVerifyPlayerId}
+                    onClick={() => void handleVerifyPlayerId()}
                     disabled={isCheckingId || !playerId.trim()}
                     className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-semibold text-white bg-slate-900 rounded-xl hover:bg-slate-800 disabled:opacity-50 transition-colors cursor-pointer whitespace-nowrap shrink-0"
                   >
@@ -542,13 +621,45 @@ export function GameCheckoutView({
 
               {nominalMode === 'preset' ? (
                 <>
+                  {presetCategories.length > 1 && (
+                    <div
+                      role="tablist"
+                      aria-label="Filter kategori nominal"
+                      className="flex flex-wrap items-center gap-1.5 pb-2 mb-3"
+                    >
+                      {presetCategories.map((cat) => {
+                        const active = presetCategoryFilter === cat;
+                        const count =
+                          cat === 'Semua'
+                            ? gameItems.length
+                            : gameItems.filter((i) => i.category === cat).length;
+                        return (
+                          <button
+                            key={cat}
+                            type="button"
+                            role="tab"
+                            aria-selected={active}
+                            onClick={() => setPresetCategoryFilter(cat)}
+                            className={`px-2.5 py-1.5 text-xs font-semibold rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                              active
+                                ? 'bg-[#0B1120] border-[#0B1120] text-white'
+                                : 'bg-white border-slate-200 text-slate-600 hover:border-sky-300 hover:text-slate-900'
+                            }`}
+                          >
+                            {cat} ({count})
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+
                   {gameItems.length === 0 ? (
                     <p className="text-sm text-slate-600 py-4">
                       Belum ada paket nominal aktif. Silakan gunakan tab Pilih Angka Bebas.
                     </p>
                   ) : (
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      {gameItems.map((item) => {
+                      {visiblePresetItems.map((item) => {
                         const isSelected = selectedItem?.id === item.id;
                         const hasDiscount = item.originalPrice > item.sellingPrice;
                         return (
@@ -668,10 +779,10 @@ export function GameCheckoutView({
                         </span>
                       </p>
                       <p className="text-xs text-slate-500 mt-0.5">
-                        Bebas ketik angka berapa pun tanpa batas maksimal
+                        Bebas ketik angka berapa pun — sistem menggabungkan paket SKU resmi agar langsung masuk ke ID {game.name}.
                       </p>
                     </div>
-                    <div className="sm:text-right">
+                    <div className="sm:text-right shrink-0 whitespace-nowrap">
                       <p className="text-xs text-slate-500">Total Harga Item</p>
                       <p className="font-mono-tabular text-lg font-bold text-sky-700">
                         {customQuote.valid ? formatRupiah(customQuote.sellingPrice) : '-'}
@@ -957,6 +1068,40 @@ export function GameCheckoutView({
               </div>
             </div>
           </aside>
+        </div>
+
+        {/* Mobile Sticky Buy Bar (under 15% mobile sticky cap combined with header) */}
+        <div
+          data-testid="mobile-sticky-buybar"
+          className="fixed bottom-0 inset-x-0 z-30 lg:hidden bg-white/95 backdrop-blur border-t border-slate-200 px-4 py-2 flex items-center justify-between gap-3 shadow-[0_-8px_24px_-12px_rgba(15,23,42,0.2)]"
+        >
+          <div className="min-w-0">
+            <p className="text-[11px] text-slate-500 truncate">
+              {selectedItem ? selectedItem.name : 'Pilih Nominal'}
+            </p>
+            <p
+              className={`font-mono-tabular text-sm font-bold ${
+                totals.isFreePromo ? 'text-emerald-700' : 'text-slate-900'
+              }`}
+            >
+              {totals.isFreePromo ? 'Rp 0 (GRATIS)' : formatRupiah(totals.totalAmount)}
+            </p>
+          </div>
+          <button
+            type="submit"
+            disabled={isSubmitting || !selectedItem}
+            className={`px-4 py-2.5 text-xs font-semibold rounded-xl whitespace-nowrap shrink-0 disabled:opacity-50 cursor-pointer ${
+              totals.isFreePromo
+                ? 'text-white bg-emerald-600 hover:bg-emerald-700'
+                : 'text-slate-950 bg-gradient-to-r from-sky-400 via-cyan-300 to-amber-300'
+            }`}
+          >
+            {isSubmitting
+              ? 'Memproses...'
+              : totals.isFreePromo
+                ? 'Top-Up Gratis'
+                : 'Bayar Sekarang'}
+          </button>
         </div>
       </form>
     </main>

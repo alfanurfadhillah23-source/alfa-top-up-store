@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import express from 'express';
 import { DEFAULT_GAMES, DEFAULT_ITEMS } from './src/data/defaultCatalog.ts';
-import { validateGameAccountId } from './src/utils/gameAccounts.ts';
+import { getHoyoServerCode, validateGameAccountId } from './src/utils/gameAccounts.ts';
 import {
   findMatchingProviderSku,
   FREE_PROMO_TAG,
@@ -108,6 +108,15 @@ function getProviderConfig() {
   };
 }
 
+interface H2hSubDispatch {
+  refId: string;
+  sku: string;
+  trxId: string;
+  orderStatus: 'processing' | 'success' | 'failed';
+  sn: string;
+  message: string;
+}
+
 interface DispatchedH2hEntry {
   invoiceCode: string;
   provider: string;
@@ -118,10 +127,38 @@ interface DispatchedH2hEntry {
   sn: string;
   message: string;
   updatedAt: number;
+  subDispatches?: H2hSubDispatch[];
 }
 
+const H2H_DISPATCH_STORE_PATH = '/tmp/alfa-h2h-dispatches.json';
 const recentH2hDispatches = new Map<string, DispatchedH2hEntry>();
 const verifiedPaidWebhookInvoices = new Map<string, { amount?: number; receivedAt: number }>();
+
+try {
+  if (fs.existsSync(H2H_DISPATCH_STORE_PATH)) {
+    const raw = fs.readFileSync(H2H_DISPATCH_STORE_PATH, 'utf8');
+    const parsed = JSON.parse(raw) as unknown;
+    if (Array.isArray(parsed)) {
+      for (const entry of parsed.slice(-500)) {
+        if (entry && typeof entry === 'object' && typeof (entry as DispatchedH2hEntry).invoiceCode === 'string') {
+          const item = entry as DispatchedH2hEntry;
+          recentH2hDispatches.set(item.invoiceCode, item);
+        }
+      }
+    }
+  }
+} catch {
+  // Ignore malformed or missing persisted H2H cache on startup
+}
+
+function persistRecentH2hDispatches() {
+  try {
+    const list = Array.from(recentH2hDispatches.values()).slice(-500);
+    fs.writeFileSync(H2H_DISPATCH_STORE_PATH, JSON.stringify(list), 'utf8');
+  } catch {
+    // Ignore transient /tmp write error
+  }
+}
 
 function rememberH2hDispatch(entry: DispatchedH2hEntry) {
   if (recentH2hDispatches.size >= 500) {
@@ -129,6 +166,7 @@ function rememberH2hDispatch(entry: DispatchedH2hEntry) {
     if (oldestKey) recentH2hDispatches.delete(oldestKey);
   }
   recentH2hDispatches.set(entry.invoiceCode, entry);
+  persistRecentH2hDispatches();
 }
 
 function rememberPaidWebhookInvoice(invoiceCode: string, amount?: number) {
@@ -199,9 +237,15 @@ const VIP_NICKNAME_SERVICE_MAP: Record<string, string> = {
   valorant: 'valorant',
   'genshin-impact': 'genshin-impact',
   'honkai-star-rail': 'honkai-star-rail',
+  'zenless-zone-zero': 'zenless-zone-zero',
+  'wuthering-waves': 'wuthering-waves',
   'honor-of-kings': 'honor-of-kings',
   'cod-mobile': 'call-of-duty-mobile',
   'arena-breakout': 'arena-breakout',
+  'lol-wild-rift': 'league-of-legends-wild-rift',
+  'blood-strike': 'blood-strike',
+  'fc-mobile': 'fc-mobile',
+  'delta-force': 'delta-force',
 };
 
 const app = express();
@@ -215,6 +259,25 @@ app.use(
     },
   })
 );
+
+app.use(
+  (
+    err: unknown,
+    _req: express.Request,
+    res: express.Response,
+    next: express.NextFunction
+  ) => {
+    if (err instanceof SyntaxError) {
+      res.status(400).json({ ok: false, error: 'Format payload JSON tidak valid.' });
+      return;
+    }
+    next(err);
+  }
+);
+
+app.get('/api/health', (_req, res) => {
+  res.json({ ok: true, status: 'ready' });
+});
 
 app.get('/api/provider-status', async (req, res) => {
   const cfg = getProviderConfig();
@@ -350,13 +413,16 @@ app.post('/api/verify-player-id', async (req, res) => {
   if (cfg.vipResellerConfigured && vipService) {
     try {
       const sign = md5Hex(`${cfg.vipId}${cfg.vipKey}`);
+      const vipAdditionalTarget = formatCheck.serverZone
+        ? getHoyoServerCode(formatCheck.serverZone)
+        : '';
       const formParams = new URLSearchParams({
         key: cfg.vipKey,
         sign,
         type: 'get-nickname',
         code: vipService,
         target: formatCheck.playerId,
-        ...(formatCheck.serverZone ? { additional_target: formatCheck.serverZone } : {}),
+        ...(vipAdditionalTarget ? { additional_target: vipAdditionalTarget } : {}),
       });
       const vipRes = await fetch('https://vip-reseller.co.id/api/game-feature', {
         method: 'POST',
@@ -383,7 +449,13 @@ app.post('/api/verify-player-id', async (req, res) => {
           });
           return;
         }
-        if (vipJson.result === false && vipJson.message) {
+        if (
+          vipJson.result === false &&
+          vipJson.message &&
+          /tidak ditemukan|not found|invalid id|id salah|user not exist|data tidak ada|karakter tidak ditemukan|akun tidak|player tidak/i.test(
+            vipJson.message
+          )
+        ) {
           res.status(404).json({
             verified: false,
             error: `ID tidak ditemukan di server ${gameMeta.name}: ${vipJson.message}`,
@@ -415,10 +487,12 @@ interface H2hDispatchResult {
   provider?: string;
   orderStatus?: 'success' | 'processing';
   sn?: string;
+  trxId?: string;
   message?: string;
   targetAccountKey?: string;
   error?: string;
   rc?: string;
+  alreadyDispatched?: boolean;
 }
 
 async function dispatchH2hTopUp(params: {
@@ -475,6 +549,7 @@ async function dispatchH2hTopUp(params: {
         provider: 'digiflazz',
         orderStatus: isSuccess ? 'success' : 'processing',
         sn: dfJson.data?.sn || '',
+        trxId: dfJson.data?.ref_id || params.invoiceCode,
         message:
           dfJson.data?.message ||
           (isSuccess ? 'Top-up resmi berhasil dikirim.' : 'Sedang diproses di server game (5–60 detik).'),
@@ -485,7 +560,7 @@ async function dispatchH2hTopUp(params: {
         provider: 'digiflazz',
         providerSku: params.providerSku,
         targetAccountKey: params.targetAccountKey,
-        trxId: dfJson.data?.ref_id || params.invoiceCode,
+        trxId: out.trxId || params.invoiceCode,
         orderStatus: out.orderStatus!,
         sn: out.sn || '',
         message: out.message || '',
@@ -505,13 +580,14 @@ async function dispatchH2hTopUp(params: {
 
   try {
     const sign = md5Hex(`${cfg.vipId}${cfg.vipKey}`);
+    const vipDataZone = params.serverZone ? getHoyoServerCode(params.serverZone) : '';
     const formParams = new URLSearchParams({
       key: cfg.vipKey,
       sign,
       type: 'order',
       service: params.providerSku,
       data_no: params.playerId,
-      ...(params.serverZone ? { data_zone: params.serverZone } : {}),
+      ...(vipDataZone ? { data_zone: vipDataZone } : {}),
     });
     const vipRes = await fetch('https://vip-reseller.co.id/api/game-feature', {
       method: 'POST',
@@ -539,7 +615,8 @@ async function dispatchH2hTopUp(params: {
       ok: true,
       provider: 'vip_reseller',
       orderStatus: trxStatus === 'success' ? 'success' : 'processing',
-      sn: vipJson.data?.trxid || '',
+      sn: vipJson.data?.note || vipJson.data?.trxid || '',
+      trxId: vipJson.data?.trxid || '',
       message: vipJson.message || 'Pesanan diteruskan ke server game melalui VIP Reseller.',
       targetAccountKey: params.targetAccountKey,
     };
@@ -550,7 +627,7 @@ async function dispatchH2hTopUp(params: {
       targetAccountKey: params.targetAccountKey,
       trxId: vipJson.data?.trxid || '',
       orderStatus: out.orderStatus!,
-      sn: vipJson.data?.note || vipJson.data?.trxid || '',
+      sn: out.sn || '',
       message: out.message || '',
       updatedAt: Date.now(),
     });
@@ -683,6 +760,21 @@ async function resolveAndDispatchH2hOrder(params: {
   serverZone: string;
   targetAccountKey: string;
 }): Promise<H2hDispatchResult & { resolvedSku?: string; missingSku?: boolean }> {
+  const existing = recentH2hDispatches.get(params.invoiceCode);
+  if (existing && existing.orderStatus !== 'failed') {
+    return {
+      ok: true,
+      provider: existing.provider,
+      orderStatus: existing.orderStatus,
+      sn: existing.sn,
+      trxId: existing.trxId,
+      message: existing.message,
+      targetAccountKey: existing.targetAccountKey,
+      resolvedSku: existing.providerSku,
+      alreadyDispatched: true,
+    };
+  }
+
   const cleanSku = /^[a-zA-Z0-9_\-\.]{2,40}$/.test(params.rawSku) ? params.rawSku : '';
   if (cleanSku) {
     const res = await dispatchH2hTopUp({
@@ -715,11 +807,15 @@ async function resolveAndDispatchH2hOrder(params: {
     };
   }
 
-  const plan = planDistributorFulfillment(services, {
-    gameId: params.gameId,
-    itemId: params.itemId,
-    itemName: params.itemName,
-  });
+  const plan = planDistributorFulfillment(
+    services,
+    {
+      gameId: params.gameId,
+      itemId: params.itemId,
+      itemName: params.itemName,
+    },
+    { allowMinimumCover: true, maxSteps: 8 }
+  );
 
   if (plan.length === 0) {
     return {
@@ -743,21 +839,35 @@ async function resolveAndDispatchH2hOrder(params: {
     return { ...res, resolvedSku: singleSku };
   }
 
-  // Bounded multi-SKU exact custom nominal fulfillment (max 3 official SKU calls)
+  // Bounded multi-SKU custom nominal fulfillment (up to 8 official SKU steps)
   const snList: string[] = [];
+  const subDispatches: H2hSubDispatch[] = [];
   let allSuccess = true;
   let lastProvider = '';
   let lastError = '';
   for (let idx = 0; idx < plan.length; idx += 1) {
     const step = plan[idx];
     const subRef = `${params.invoiceCode}-P${idx + 1}`;
-    const stepRes = await dispatchH2hTopUp({
-      invoiceCode: subRef,
-      providerSku: step.sku,
-      playerId: params.playerId,
-      serverZone: params.serverZone,
-      targetAccountKey: params.targetAccountKey,
-    });
+    const existingSub = recentH2hDispatches.get(subRef);
+    const stepRes: H2hDispatchResult =
+      existingSub && existingSub.orderStatus !== 'failed'
+        ? {
+            ok: true,
+            provider: existingSub.provider,
+            orderStatus: existingSub.orderStatus,
+            sn: existingSub.sn,
+            trxId: existingSub.trxId,
+            message: existingSub.message,
+            targetAccountKey: existingSub.targetAccountKey,
+            alreadyDispatched: true,
+          }
+        : await dispatchH2hTopUp({
+            invoiceCode: subRef,
+            providerSku: step.sku,
+            playerId: params.playerId,
+            serverZone: params.serverZone,
+            targetAccountKey: params.targetAccountKey,
+          });
     if (!stepRes.ok) {
       lastError = stepRes.error || `Gagal mengirim paket ${step.name}.`;
       return {
@@ -771,8 +881,17 @@ async function resolveAndDispatchH2hOrder(params: {
       };
     }
     lastProvider = stepRes.provider || lastProvider;
-    if (stepRes.orderStatus !== 'success') allSuccess = false;
+    const stepStatus = stepRes.orderStatus === 'success' ? 'success' : 'processing';
+    if (stepStatus !== 'success') allSuccess = false;
     if (stepRes.sn) snList.push(stepRes.sn);
+    subDispatches.push({
+      refId: subRef,
+      sku: step.sku,
+      trxId: stepRes.trxId || subRef,
+      orderStatus: stepStatus,
+      sn: stepRes.sn || '',
+      message: stepRes.message || '',
+    });
   }
 
   const combinedSku = plan.map((s) => s.sku).join('+');
@@ -792,6 +911,7 @@ async function resolveAndDispatchH2hOrder(params: {
     sn: combinedSn,
     message: combinedMessage,
     updatedAt: Date.now(),
+    subDispatches,
   });
 
   return {
@@ -934,6 +1054,153 @@ app.post('/api/sync-distributor-skus', async (req, res) => {
   });
 });
 
+app.post('/api/test-distributor', async (req, res) => {
+  const authCheck = await verifyAdminBearerToken(req.headers.authorization);
+  if (!authCheck.ok) {
+    res.status(401).json({ ok: false, error: authCheck.error });
+    return;
+  }
+
+  const cfg = getProviderConfig();
+  if (!cfg.liveAutoFulfillment) {
+    res.json({
+      ok: false,
+      configured: false,
+      provider: 'none',
+      readiness: {
+        apiConnected: false,
+        balanceOk: false,
+        balance: null,
+        totalServices: 0,
+        mlbbCount: 0,
+        ffCount: 0,
+        mlbbReady: false,
+        ffReady: false,
+        supportedGamesCount: 0,
+        totalCatalogGames: DEFAULT_GAMES.length,
+        webhookConfigured: cfg.webhookConfigured,
+      },
+      message:
+        'Kredensial Digiflazz / VIP Reseller belum diisi di Secrets server. Isi secret terlebih dahulu agar pengiriman MLBB, Free Fire, dan game lain berjalan otomatis < 1 menit.',
+    });
+    return;
+  }
+
+  const provider = cfg.digiflazzConfigured ? 'digiflazz' : 'vip_reseller';
+  let balance: number | null = null;
+  let apiError = '';
+
+  if (cfg.digiflazzConfigured) {
+    try {
+      const sign = md5Hex(`${cfg.digiflazzUser}${cfg.digiflazzKey}depo`);
+      const depoRes = await fetch('https://api.digiflazz.com/v1/cek-saldo', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          cmd: 'deposit',
+          username: cfg.digiflazzUser,
+          sign,
+        }),
+        signal: AbortSignal.timeout(9000),
+      });
+      const depoJson = (await depoRes.json()) as {
+        data?: { deposit?: number; rc?: string; message?: string };
+      };
+      if (typeof depoJson.data?.deposit === 'number') {
+        balance = depoJson.data.deposit;
+      } else if (depoJson.data?.message) {
+        apiError = String(depoJson.data.message);
+      }
+    } catch {
+      apiError = 'Gagal menghubungi endpoint cek saldo Digiflazz.';
+    }
+  } else if (cfg.vipResellerConfigured) {
+    try {
+      const sign = md5Hex(`${cfg.vipId}${cfg.vipKey}`);
+      const formParams = new URLSearchParams({
+        key: cfg.vipKey,
+        sign,
+      });
+      const profRes = await fetch('https://vip-reseller.co.id/api/profile', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: formParams.toString(),
+        signal: AbortSignal.timeout(9000),
+      });
+      const profJson = (await profRes.json()) as {
+        result?: boolean;
+        data?: { balance?: number };
+        message?: string;
+      };
+      if (profJson.result && typeof profJson.data?.balance === 'number') {
+        balance = profJson.data.balance;
+      } else if (!profJson.result && profJson.message) {
+        apiError = String(profJson.message);
+      }
+    } catch {
+      apiError = 'Gagal menghubungi endpoint profil VIP Reseller.';
+    }
+  }
+
+  cachedDistributorServices = null;
+  const services = await fetchDistributorServicesCached();
+  const mlbbCount = services.filter((s) =>
+    /mobile legend|mlbb/i.test(`${s.brand} ${s.name}`)
+  ).length;
+  const ffCount = services.filter((s) =>
+    /free fire|freefire/i.test(`${s.brand} ${s.name}`)
+  ).length;
+  const supportedGamesCount = DEFAULT_GAMES.filter((g) =>
+    DEFAULT_ITEMS.some(
+      (item) =>
+        item.gameId === g.id &&
+        Boolean(
+          findMatchingProviderSku(services, {
+            gameId: g.id,
+            itemId: item.id,
+            itemName: item.name,
+          })
+        )
+    )
+  ).length;
+
+  const apiConnected = balance !== null || services.length > 0;
+  const balanceOk = typeof balance === 'number' && balance >= 5000;
+  const mlbbReady = mlbbCount > 0;
+  const ffReady = ffCount > 0;
+
+  let message = '';
+  if (!apiConnected) {
+    message =
+      apiError ||
+      `Koneksi ke ${provider} gagal merespons. Periksa kembali API Key dan daftar IP Whitelist di dashboard ${provider}.`;
+  } else if (!balanceOk) {
+    message = `Terhubung ke ${provider} (${services.length} layanan aktif · ${supportedGamesCount}/${DEFAULT_GAMES.length} game siap · ${mlbbCount} MLBB · ${ffCount} FF). Isi saldo deposit minimal Rp 5.000 agar transaksi pembeli langsung masuk otomatis.`;
+  } else {
+    message = `Siap buka usaha! ${provider} aktif (${services.length} produk · ${supportedGamesCount}/${DEFAULT_GAMES.length} game siap · ${mlbbCount} MLBB · ${ffCount} FF) dan saldo deposit mencukupi.`;
+  }
+
+  res.json({
+    ok: apiConnected && balanceOk && mlbbReady && ffReady,
+    configured: true,
+    provider,
+    readiness: {
+      apiConnected,
+      balanceOk,
+      balance,
+      totalServices: services.length,
+      mlbbCount,
+      ffCount,
+      mlbbReady,
+      ffReady,
+      supportedGamesCount,
+      totalCatalogGames: DEFAULT_GAMES.length,
+      webhookConfigured: cfg.webhookConfigured,
+    },
+    message,
+  });
+});
+
 app.post('/api/instant-fulfill', async (req, res) => {
   const body = req.body as {
     invoiceCode?: unknown;
@@ -1030,6 +1297,96 @@ app.post('/api/instant-fulfill', async (req, res) => {
   });
 });
 
+async function pollSingleH2hStep(params: {
+  provider: string;
+  refId: string;
+  sku: string;
+  targetAccountKey: string;
+  trxId: string;
+  currentStatus: 'processing' | 'success' | 'failed';
+  currentSn: string;
+  currentMessage: string;
+}): Promise<{
+  orderStatus: 'processing' | 'success' | 'failed';
+  sn: string;
+  message: string;
+}> {
+  const cfg = getProviderConfig();
+  if (params.provider === 'digiflazz' && cfg.digiflazzConfigured) {
+    try {
+      const sign = md5Hex(`${cfg.digiflazzUser}${cfg.digiflazzKey}${params.refId}`);
+      const dfRes = await fetch('https://api.digiflazz.com/v1/transaction', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          username: cfg.digiflazzUser,
+          buyer_sku_code: params.sku,
+          customer_no: params.targetAccountKey,
+          ref_id: params.refId,
+          sign,
+        }),
+        signal: AbortSignal.timeout(10000),
+      });
+      if (dfRes.ok) {
+        const dfJson = (await dfRes.json()) as {
+          data?: { status?: string; sn?: string; message?: string };
+        };
+        const st = String(dfJson.data?.status || '').toLowerCase();
+        const nextStatus: 'processing' | 'success' | 'failed' =
+          st === 'sukses' ? 'success' : st === 'gagal' ? 'failed' : 'processing';
+        return {
+          orderStatus: nextStatus,
+          sn: dfJson.data?.sn || params.currentSn,
+          message: dfJson.data?.message || params.currentMessage,
+        };
+      }
+    } catch {
+      // Return last known status on transient network failure
+    }
+  } else if (params.provider === 'vip_reseller' && cfg.vipResellerConfigured && params.trxId) {
+    try {
+      const sign = md5Hex(`${cfg.vipId}${cfg.vipKey}`);
+      const formParams = new URLSearchParams({
+        key: cfg.vipKey,
+        sign,
+        type: 'status',
+        trxid: params.trxId,
+      });
+      const vipRes = await fetch('https://vip-reseller.co.id/api/game-feature', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: formParams.toString(),
+        signal: AbortSignal.timeout(10000),
+      });
+      if (vipRes.ok) {
+        const vipJson = (await vipRes.json()) as {
+          result?: boolean;
+          data?: Array<{ status?: string; note?: string }>;
+          message?: string;
+        };
+        const item = Array.isArray(vipJson.data) ? vipJson.data[0] : undefined;
+        const st = String(item?.status || '').toLowerCase();
+        if (st) {
+          return {
+            orderStatus:
+              st === 'success' ? 'success' : st === 'error' || st === 'failed' ? 'failed' : 'processing',
+            sn: item?.note || params.currentSn,
+            message: vipJson.message || params.currentMessage,
+          };
+        }
+      }
+    } catch {
+      // Ignore transient VIP Reseller polling error
+    }
+  }
+
+  return {
+    orderStatus: params.currentStatus,
+    sn: params.currentSn,
+    message: params.currentMessage,
+  };
+}
+
 app.post('/api/check-h2h-status', async (req, res) => {
   const body = req.body as { invoiceCode?: unknown; providerSku?: unknown };
   const invoiceCode = typeof body?.invoiceCode === 'string' ? body.invoiceCode.trim() : '';
@@ -1049,78 +1406,64 @@ app.post('/api/check-h2h-status', async (req, res) => {
       ok: true,
       found: true,
       provider: tracked.provider,
+      resolvedSku: tracked.providerSku,
       orderStatus: tracked.orderStatus,
       sn: tracked.sn,
       message: tracked.message,
+      updatedAt: tracked.updatedAt,
     });
     return;
   }
 
-  const cfg = getProviderConfig();
-  if (tracked.provider === 'digiflazz' && cfg.digiflazzConfigured) {
-    try {
-      const sign = md5Hex(`${cfg.digiflazzUser}${cfg.digiflazzKey}${invoiceCode}`);
-      const dfRes = await fetch('https://api.digiflazz.com/v1/transaction', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          username: cfg.digiflazzUser,
-          buyer_sku_code: tracked.providerSku,
-          customer_no: tracked.targetAccountKey,
-          ref_id: invoiceCode,
-          sign,
-        }),
-        signal: AbortSignal.timeout(10000),
-      });
-      if (dfRes.ok) {
-        const dfJson = (await dfRes.json()) as {
-          data?: { status?: string; sn?: string; message?: string };
-        };
-        const st = String(dfJson.data?.status || '').toLowerCase();
-        const nextStatus: 'processing' | 'success' | 'failed' =
-          st === 'sukses' ? 'success' : st === 'gagal' ? 'failed' : 'processing';
-        tracked.orderStatus = nextStatus;
-        tracked.sn = dfJson.data?.sn || tracked.sn;
-        tracked.message = dfJson.data?.message || tracked.message;
-        tracked.updatedAt = Date.now();
+  if (Array.isArray(tracked.subDispatches) && tracked.subDispatches.length > 0) {
+    for (const sub of tracked.subDispatches) {
+      if (sub.orderStatus === 'processing') {
+        const nextSub = await pollSingleH2hStep({
+          provider: tracked.provider,
+          refId: sub.refId,
+          sku: sub.sku,
+          targetAccountKey: tracked.targetAccountKey,
+          trxId: sub.trxId,
+          currentStatus: sub.orderStatus,
+          currentSn: sub.sn,
+          currentMessage: sub.message,
+        });
+        sub.orderStatus = nextSub.orderStatus;
+        sub.sn = nextSub.sn;
+        sub.message = nextSub.message;
       }
-    } catch {
-      // Return last known status on transient network failure
     }
-  } else if (tracked.provider === 'vip_reseller' && cfg.vipResellerConfigured && tracked.trxId) {
-    try {
-      const sign = md5Hex(`${cfg.vipId}${cfg.vipKey}`);
-      const formParams = new URLSearchParams({
-        key: cfg.vipKey,
-        sign,
-        type: 'status',
-        trxid: tracked.trxId,
-      });
-      const vipRes = await fetch('https://vip-reseller.co.id/api/game-feature', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        body: formParams.toString(),
-        signal: AbortSignal.timeout(10000),
-      });
-      if (vipRes.ok) {
-        const vipJson = (await vipRes.json()) as {
-          result?: boolean;
-          data?: Array<{ status?: string; note?: string }>;
-          message?: string;
-        };
-        const item = Array.isArray(vipJson.data) ? vipJson.data[0] : undefined;
-        const st = String(item?.status || '').toLowerCase();
-        if (st) {
-          tracked.orderStatus =
-            st === 'success' ? 'success' : st === 'error' || st === 'failed' ? 'failed' : 'processing';
-          tracked.sn = item?.note || tracked.sn;
-          tracked.message = vipJson.message || tracked.message;
-          tracked.updatedAt = Date.now();
-        }
-      }
-    } catch {
-      // Ignore transient VIP Reseller polling error
-    }
+
+    const anyFailed = tracked.subDispatches.some((s) => s.orderStatus === 'failed');
+    const allSuccess = tracked.subDispatches.every((s) => s.orderStatus === 'success');
+    tracked.orderStatus = anyFailed ? 'failed' : allSuccess ? 'success' : 'processing';
+    tracked.sn = tracked.subDispatches
+      .map((s) => s.sn)
+      .filter(Boolean)
+      .join(' | ');
+    tracked.message = allSuccess
+      ? `Seluruh ${tracked.subDispatches.length} paket SKU resmi terkirim ke ${tracked.targetAccountKey}.`
+      : anyFailed
+        ? `Sebagian paket SKU gagal diproses. Cek rincian SN di dashboard.`
+        : tracked.message;
+    tracked.updatedAt = Date.now();
+    rememberH2hDispatch(tracked);
+  } else {
+    const polled = await pollSingleH2hStep({
+      provider: tracked.provider,
+      refId: invoiceCode,
+      sku: tracked.providerSku,
+      targetAccountKey: tracked.targetAccountKey,
+      trxId: tracked.trxId,
+      currentStatus: tracked.orderStatus,
+      currentSn: tracked.sn,
+      currentMessage: tracked.message,
+    });
+    tracked.orderStatus = polled.orderStatus;
+    tracked.sn = polled.sn;
+    tracked.message = polled.message;
+    tracked.updatedAt = Date.now();
+    rememberH2hDispatch(tracked);
   }
 
   res.json({

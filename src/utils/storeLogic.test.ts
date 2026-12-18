@@ -380,7 +380,11 @@ test('planDistributorFulfillment resolves custom nominals cleanly into bounded e
     itemId: 'custom-mlbb-220',
     itemName: '220 Diamonds (Nominal Bebas)',
   });
-  assert.equal(plan220.length, 0);
+  assert.ok(plan220.length > 0 && plan220.every((s) => s.sku !== 'ML-WDP'));
+  assert.equal(
+    plan220.reduce((sum, s) => sum + s.quantity, 0),
+    220
+  );
 
   // Exact single match works too
   const plan86 = planDistributorFulfillment(mlCatalog, {
@@ -389,4 +393,122 @@ test('planDistributorFulfillment resolves custom nominals cleanly into bounded e
     itemName: '86 Diamonds (Nominal Bebas)',
   });
   assert.deepEqual(plan86.map((s) => s.sku), ['ML-86']);
+
+  // Larger 4-step exact decomposition (e.g. 500 Free Fire or 200 MLBB = 86+86+14+14)
+  const plan200 = planDistributorFulfillment(mlCatalog, {
+    gameId: 'mlbb',
+    itemId: 'custom-mlbb-200',
+    itemName: '200 Diamonds (Nominal Bebas)',
+  });
+  assert.equal(
+    plan200.reduce((sum, s) => sum + s.quantity, 0),
+    200
+  );
+
+  // Odd arbitrary amount with allowMinimumCover never shortchanges buyer (>= targetQty)
+  const plan75Cover = planDistributorFulfillment(
+    mlCatalog,
+    {
+      gameId: 'mlbb',
+      itemId: 'custom-mlbb-75',
+      itemName: '75 Diamonds (Nominal Bebas)',
+    },
+    { allowMinimumCover: true }
+  );
+  assert.ok(plan75Cover.length >= 1);
+  assert.ok(
+    plan75Cover.reduce((sum, s) => sum + s.quantity, 0) >= 75,
+    'Custom cover plan must never deliver less than requested quantity'
+  );
+
+  // Steam Wallet custom unit scaling: "45 Poin (x Rp1.000) (Nominal Bebas)" -> 45000
+  const steamCatalog = [
+    { sku: 'STM12K', name: 'Steam Wallet IDR 12.000', brand: 'STEAM', price: 12500 },
+    { sku: 'STM45K', name: 'Steam Wallet IDR 45K', brand: 'STEAM', price: 44000 },
+  ];
+  const steam45Plan = planDistributorFulfillment(steamCatalog, {
+    gameId: 'steam-wallet',
+    itemId: 'custom-steam-wallet-45',
+    itemName: '45 Poin (x Rp1.000) (Nominal Bebas)',
+  });
+  assert.deepEqual(steam45Plan.map((s) => s.sku), ['STM45K']);
+
+  const steam65Cover = planDistributorFulfillment(
+    steamCatalog,
+    {
+      gameId: 'steam-wallet',
+      itemId: 'custom-steam-wallet-65',
+      itemName: '65 Poin (x Rp1.000) (Nominal Bebas)',
+    },
+    { allowMinimumCover: true }
+  );
+  assert.ok(steam65Cover.reduce((sum, s) => sum + s.quantity, 0) >= 65000);
+});
+
+test('expanded MLBB and Free Fire retail packages preserve positive margins and SKU matching', () => {
+  const mlItems = DEFAULT_ITEMS.filter((i) => i.gameId === 'mlbb');
+  const ffItems = DEFAULT_ITEMS.filter((i) => i.gameId === 'free-fire');
+  assert.ok(mlItems.length >= 10, 'MLBB should offer comprehensive retail diamond packs');
+  assert.ok(ffItems.length >= 10, 'Free Fire should offer comprehensive retail diamond packs');
+
+  for (const item of [...mlItems, ...ffItems]) {
+    assert.ok(item.sellingPrice > item.costPrice, `${item.id} must have positive margin`);
+    assert.ok(item.originalPrice >= item.sellingPrice, `${item.id} originalPrice >= sellingPrice`);
+  }
+
+  const catalog = [
+    { sku: 'ML-12', name: 'Mobile Legends 12 Diamonds', brand: 'MOBILE LEGENDS', price: 3000 },
+    { sku: 'ML-344', name: 'Mobile Legends 344 Diamonds', brand: 'MOBILE LEGENDS', price: 78000 },
+    { sku: 'FF-12', name: 'Free Fire 12 Diamond', brand: 'FREE FIRE', price: 1650 },
+    { sku: 'FF-MB', name: 'Free Fire Membership Bulanan', brand: 'FREE FIRE', price: 78500 },
+  ];
+  assert.equal(
+    findMatchingProviderSku(catalog, { gameId: 'mlbb', itemName: '12 Diamonds (11 + 1 Bonus)' }),
+    'ML-12'
+  );
+  assert.equal(
+    findMatchingProviderSku(catalog, { gameId: 'mlbb', itemName: '344 Diamonds (312 + 32 Bonus)' }),
+    'ML-344'
+  );
+  assert.equal(
+    findMatchingProviderSku(catalog, { gameId: 'free-fire', itemName: '12 Diamonds' }),
+    'FF-12'
+  );
+  assert.equal(
+    findMatchingProviderSku(catalog, { gameId: 'free-fire', itemName: 'Membership Bulanan' }),
+    'FF-MB'
+  );
+});
+
+test('all 20 games validate authentic sample player IDs without errors', () => {
+  const sampleIds: Record<string, { id: string; zone: string }> = {
+    mlbb: { id: '123456789', zone: '2024' },
+    'free-fire': { id: '2459810234', zone: '' },
+    'pubg-mobile': { id: '5129304812', zone: '' },
+    valorant: { id: 'A#ID1', zone: '' },
+    'genshin-impact': { id: '809123456', zone: 'Asia' },
+    'magic-chess-go-go': { id: '123456789', zone: '2026' },
+    'delta-force': { id: '91827364510', zone: '' },
+    'arknights-endfield': { id: '700192834', zone: 'Asia' },
+    'fc-mobile': { id: '829104928172', zone: '' },
+    'honkai-star-rail': { id: '801234567', zone: 'Asia' },
+    'zenless-zone-zero': { id: '1300491823', zone: 'Asia' },
+    'wuthering-waves': { id: '900182736', zone: 'SEA' },
+    'blood-strike': { id: '45192038412', zone: '' },
+    'arena-breakout': { id: '6019283746', zone: '' },
+    efootball: { id: 'ASAA-123-456-789', zone: '' },
+    'honor-of-kings': { id: '78291029381', zone: '' },
+    'lol-wild-rift': { id: 'Summoner#ID26', zone: '' },
+    'cod-mobile': { id: '6819203849102', zone: '' },
+    roblox: { id: 'Builderman', zone: '' },
+    'steam-wallet': { id: 'SteamUser2026', zone: '' },
+  };
+
+  for (const game of DEFAULT_GAMES) {
+    const sample = sampleIds[game.id];
+    assert.ok(sample, `Missing test sample for ${game.id}`);
+    const check = validateGameAccountId(game, sample.id, sample.zone);
+    assert.equal(check.valid, true, `${game.id} should pass valid sample ID`);
+    assert.ok(check.targetAccountKey.length >= 2, `${game.id} targetAccountKey non-empty`);
+  }
 });

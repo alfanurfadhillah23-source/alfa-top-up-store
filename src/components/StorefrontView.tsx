@@ -17,8 +17,9 @@ interface StorefrontViewProps {
   onOpenLookup: () => void;
 }
 
-const CATEGORIES: Array<'Semua' | GameCategory> = [
+const CATEGORIES: Array<'Semua' | 'Populer' | GameCategory> = [
   'Semua',
+  'Populer',
   'MOBA',
   'Battle Royale',
   'FPS',
@@ -36,17 +37,29 @@ export function StorefrontView({
   onSelectGame,
   onOpenLookup,
 }: StorefrontViewProps) {
-  const [selectedCategory, setSelectedCategory] = useState<'Semua' | GameCategory>('Semua');
+  const [selectedCategory, setSelectedCategory] = useState<'Semua' | 'Populer' | GameCategory>('Semua');
   const [searchQuery, setSearchQuery] = useState('');
 
   const activeGames = useMemo(() => {
     return games.filter((g) => g.isActive);
   }, [games]);
 
+  const popularSpotlightGames = useMemo(() => {
+    return activeGames.filter((g) => g.isPopular).slice(0, 4);
+  }, [activeGames]);
+
+  const isDefaultCatalogView =
+    selectedCategory === 'Semua' && !searchQuery.trim() && popularSpotlightGames.length > 0;
+
   const filteredGames = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return activeGames.filter((g) => {
-      const matchCat = selectedCategory === 'Semua' || g.category === selectedCategory;
+      const matchCat =
+        selectedCategory === 'Semua'
+          ? true
+          : selectedCategory === 'Populer'
+            ? g.isPopular
+            : g.category === selectedCategory;
       const matchSearch =
         !q ||
         g.name.toLowerCase().includes(q) ||
@@ -55,6 +68,12 @@ export function StorefrontView({
       return matchCat && matchSearch;
     });
   }, [activeGames, selectedCategory, searchQuery]);
+
+  const catalogGridGames = useMemo(() => {
+    if (!isDefaultCatalogView) return filteredGames;
+    const spotlightIds = new Set(popularSpotlightGames.map((g) => g.id));
+    return filteredGames.filter((g) => !spotlightIds.has(g.id));
+  }, [isDefaultCatalogView, filteredGames, popularSpotlightGames]);
 
   const minPriceByGame = useMemo(() => {
     const map = new Map<string, number>();
@@ -419,41 +438,99 @@ export function StorefrontView({
             </button>
           </div>
         ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
-            {filteredGames.map((game, idx) => {
-              const lowestPrice = minPriceByGame.get(game.id);
-              return (
-                <button
-                  key={game.id}
-                  type="button"
-                  onClick={() => onSelectGame(game)}
-                  style={{ animationDelay: `${Math.min(idx, 11) * 35}ms` }}
-                  className="group relative text-left bg-white border border-slate-200 rounded-2xl overflow-hidden hover:border-sky-400 hover:-translate-y-1.5 hover:shadow-[0_14px_32px_-12px_rgba(14,165,233,0.28)] active:translate-y-0 transition-all duration-200 flex flex-col cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-600 alfa-fade-up"
-                >
-                  <GameArtwork game={game} className="w-full aspect-[4/3]" />
-                  <div className="p-4 flex-1 flex flex-col justify-between w-full">
-                    <div>
-                      <p className="text-xs text-slate-500 mb-1">
-                        {game.publisher} · {game.category}
-                      </p>
-                      <h3 className="font-display text-base font-semibold text-slate-900 group-hover:text-sky-700 transition-colors leading-snug">
-                        {game.name}
-                      </h3>
-                    </div>
-                    <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between w-full">
-                      <span className="text-xs text-slate-500">Mulai dari</span>
-                      <span className="font-mono-tabular text-sm font-semibold text-slate-900 group-hover:text-sky-700 transition-colors">
-                        {lowestPrice !== undefined ? formatRupiah(lowestPrice) : 'Cek Harga'}
-                      </span>
-                    </div>
+          <div className="space-y-10">
+            {selectedCategory === 'Semua' && !searchQuery.trim() && popularSpotlightGames.length > 0 && (
+              <div>
+                <div className="flex items-baseline justify-between gap-4 mb-4">
+                  <div>
+                    <h3 className="font-display text-lg font-bold text-slate-900">
+                      Top-Up Paling Laris &amp; Instan
+                    </h3>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      Mobile Legends, Free Fire, PUBG Mobile, dan Valorant · Proses otomatis hitungan detik
+                    </p>
                   </div>
-                  <div
-                    aria-hidden="true"
-                    className="h-[3px] w-full bg-gradient-to-r from-sky-500 via-cyan-400 to-amber-400 origin-left scale-x-0 group-hover:scale-x-100 transition-transform duration-300"
-                  />
-                </button>
-              );
-            })}
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
+                  {popularSpotlightGames.map((game) => {
+                    const lowestPrice = minPriceByGame.get(game.id);
+                    return (
+                      <button
+                        key={`spotlight-${game.id}`}
+                        type="button"
+                        onClick={() => onSelectGame(game)}
+                        className="group relative text-left bg-[#0B1120] border border-slate-800 rounded-2xl overflow-hidden hover:border-sky-400 hover:-translate-y-1.5 hover:shadow-[0_14px_32px_-12px_rgba(14,165,233,0.4)] active:translate-y-0 transition-all duration-200 flex flex-col cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500"
+                      >
+                        <GameArtwork game={game} className="w-full aspect-[4/3]" />
+                        <div className="p-4 flex-1 flex flex-col justify-between w-full">
+                          <div>
+                            <p className="text-xs text-sky-300/90 mb-1">
+                              {game.publisher} · {game.category}
+                            </p>
+                            <h4 className="font-display text-base font-semibold text-white group-hover:text-sky-300 transition-colors leading-snug">
+                              {game.name}
+                            </h4>
+                          </div>
+                          <div className="mt-4 pt-3 border-t border-slate-800 flex items-center justify-between w-full">
+                            <span className="text-xs text-slate-400">Mulai dari</span>
+                            <span className="font-mono-tabular text-sm font-semibold text-amber-300">
+                              {lowestPrice !== undefined ? formatRupiah(lowestPrice) : 'Cek Harga'}
+                            </span>
+                          </div>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            <div>
+              {isDefaultCatalogView && (
+                <div className="border-t border-slate-200 pt-8 mb-5 flex items-baseline justify-between gap-4">
+                  <h3 className="font-display text-lg font-bold text-slate-900">
+                    Game Lainnya di Katalog ({catalogGridGames.length})
+                  </h3>
+                  <span className="text-xs text-slate-500">Klik game untuk top-up langsung</span>
+                </div>
+              )}
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
+                {catalogGridGames.map((game, idx) => {
+                  const lowestPrice = minPriceByGame.get(game.id);
+                  return (
+                    <button
+                      key={game.id}
+                      type="button"
+                      onClick={() => onSelectGame(game)}
+                      style={{ animationDelay: `${Math.min(idx, 11) * 35}ms` }}
+                      className="group relative text-left bg-white border border-slate-200 rounded-2xl overflow-hidden hover:border-sky-400 hover:-translate-y-1.5 hover:shadow-[0_14px_32px_-12px_rgba(14,165,233,0.28)] active:translate-y-0 transition-all duration-200 flex flex-col cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-600 alfa-fade-up"
+                    >
+                      <GameArtwork game={game} className="w-full aspect-[4/3]" />
+                      <div className="p-4 flex-1 flex flex-col justify-between w-full">
+                        <div>
+                          <p className="text-xs text-slate-500 mb-1">
+                            {game.publisher} · {game.category}
+                          </p>
+                          <h3 className="font-display text-base font-semibold text-slate-900 group-hover:text-sky-700 transition-colors leading-snug">
+                            {game.name}
+                          </h3>
+                        </div>
+                        <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between w-full">
+                          <span className="text-xs text-slate-500">Mulai dari</span>
+                          <span className="font-mono-tabular text-sm font-semibold text-slate-900 group-hover:text-sky-700 transition-colors">
+                            {lowestPrice !== undefined ? formatRupiah(lowestPrice) : 'Cek Harga'}
+                          </span>
+                        </div>
+                      </div>
+                      <div
+                        aria-hidden="true"
+                        className="h-[3px] w-full bg-gradient-to-r from-sky-500 via-cyan-400 to-amber-400 origin-left scale-x-0 group-hover:scale-x-100 transition-transform duration-300"
+                      />
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
           </div>
         )}
       </section>
